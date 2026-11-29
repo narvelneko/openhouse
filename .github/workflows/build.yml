@@ -245,10 +245,21 @@ jobs:
           name: firmwares
           path: ${{ runner.temp }}/stage/firmwares
           if-no-files-found: error
-      # How much room the install stubs have left; the link itself fails on the push that overflows.
+      # How much room the install images have left; the link itself fails on the push that overflows. Nordic DFU
+      # boards: the stub with its payload, in the stub region. UF2 boards: the stub alone, and bank A's image
+      # (_a) against the bank (ai/doorman/dongle-fw.md).
       - name: Doorman install image headroom
         run: |
-          arm-none-eabi-size $(ls doorman/dongle-fw/build/doorman_dongle_*.elf | grep -v '_[ab]\.elf$')
+          arm-none-eabi-size $(ls doorman/dongle-fw/build/doorman_dongle_*.elf | grep -v '_b\.elf$')
+      # Every board's boot stub in an emulator: installs, bank updates, cut copies, power loss (tools/stubtest.py),
+      # and the install format before staged UF2 installs (58baac8: stub + payload) flashed over it and back.
+      - name: Doorman boot stub emulator test
+        run: |
+          git fetch -q --depth 1 origin 58baac868b7cb6787066f630d65bc17e2ad022ab
+          mkdir -p "$RUNNER_TEMP/old" && git archive FETCH_HEAD doorman | tar -x -C "$RUNNER_TEMP/old"
+          make -C "$RUNNER_TEMP/old/doorman/dongle-fw" -j4 > /dev/null
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q unicorn==2.1.4
+          make -C doorman/dongle-fw stubtest STUBTEST_PY="$RUNNER_TEMP/venv/bin/python" OLD="$RUNNER_TEMP/old/doorman/dongle-fw/build"
       # The dongle's link.c built on the host: adaptive hopping on all 16 against master's rule, and homes (cmd 0x36).
       - name: Doorman hopping host test
         run: make -C doorman/test check

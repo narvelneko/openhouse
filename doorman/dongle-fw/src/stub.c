@@ -1,22 +1,21 @@
-/* Boot stub (banks.h). Installed by the bootloader at the board's app start, together with a copy of
-   the firmware built for bank A (payload). It boots the newest valid bank. It installs the payload
-   first when no bank is valid, or when the newest bank's chain didn't start from this payload (the
-   bootloader just installed a new one): into the other bank, so the old one stays as a fallback until
-   the new one is written. No interrupts, no peripherals besides NVMC. */
+/* Boot stub (banks.h). Installed by the bootloader at the board's app start; it boots the newest valid
+   bank. How the bootloader's file brings the firmware depends on the bootloader:
+   - UF2 boards: the file writes bank A itself, with a staged header (magic and sequence left erased,
+     tools/mkinstall.py). The stub checks the image's CRC and completes the header with a sequence above
+     bank B's, so a bootloader flash always wins and bank B stays as the fallback.
+   - Nordic DFU boards: the bootloader write-protects and CRC-checks the image it installed, so nothing
+     in it may change later; the stub carries a packed copy of bank A's image (payload) and installs it
+     when no bank is valid, or when the newest bank's chain didn't start from this payload.
+   No interrupts, no peripherals besides NVMC. */
 #include "nrf.h"
 #include "banks.h"
+#if BOARD_NORDIC_DFU
 #include "lz_unpack.h"
 
 extern const uint8_t payload_start[], payload_end[];
+#endif
 
 static void nvmc_wait(void) { while (!NRF_NVMC->READY) {} }
-
-static void erase(uint32_t addr, uint32_t len)
-{
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Een; nvmc_wait();
-  for (uint32_t a = addr; a < addr + len; a += 0x1000) { NRF_NVMC->ERASEPAGE = a; nvmc_wait(); }
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren; nvmc_wait();
-}
 
 static void write(uint32_t addr, const uint8_t *src, uint32_t len)
 {
@@ -28,6 +27,37 @@ static void write(uint32_t addr, const uint8_t *src, uint32_t len)
   NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren; nvmc_wait();
 }
 
+static void erase(uint32_t addr, uint32_t len)
+{
+  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Een; nvmc_wait();
+  for (uint32_t a = addr; a < addr + len; a += 0x1000) { NRF_NVMC->ERASEPAGE = a; nvmc_wait(); }
+  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren; nvmc_wait();
+}
+
+#if !BOARD_NORDIC_DFU
+/* A staged bank A (tools/mkinstall.py): the bootloader just wrote it. Once the image checks out, the
+   header gets the sequence, then the magic. As the bootloader left it, both words are still erased, and
+   each only clears bits: no erase, and every header word is written twice since its erase (the
+   bootloader's page write, this one), the nRF52840/833's limit. If one of those writes was cut short
+   (power loss: the sequence written or torn, the magic torn), the header page is erased and written again
+   from a copy, magic last. A power loss during that leaves bank A invalid, and the bootloader is the
+   way in again, as for a cut copy. */
+static void complete_staged(uint32_t seq)
+{
+  const bank_header_t *h = bank_header(BANK_A);
+  if (h->magic == BANK_MAGIC || ((const uint32_t *)BANK_A)[5] != BANK_STAGED) return;
+  if (!h->size || h->size > BANK_IMAGE_MAX || (h->size & 3)
+      || bank_crc32((const uint8_t *)(BANK_A + BANK_IMAGE_OFS), h->size) != h->crc) return;
+  const bank_header_t c = { BANK_MAGIC, seq, h->size, h->crc, h->origin };
+  if (h->magic == 0xFFFFFFFFu && h->seq == 0xFFFFFFFFu) {
+    write(BANK_A + 4, (const uint8_t *)&c.seq, 4);
+  } else {
+    erase(BANK_A, 0x1000);
+    write(BANK_A + 4, (const uint8_t *)&c + 4, sizeof c - 4);
+  }
+  write(BANK_A, (const uint8_t *)&c, 4);
+}
+#else
 /* The payload unpacks straight into the bank (lz_unpack.h): whole words are written as they fill, and a
    match reads back what's already there, the word still filling from `acc`. */
 typedef struct { uint32_t base, n, acc; } flash_out_t;
@@ -68,6 +98,8 @@ static int install_payload(uint32_t seq, uint32_t origin)
   return bank_valid(BANK_A);
 }
 
+#endif
+
 static __attribute__((noreturn)) void jump(uint32_t base)
 {
   const uint32_t *vec = (const uint32_t *)(base + BANK_IMAGE_OFS);
@@ -80,16 +112,24 @@ static __attribute__((noreturn)) void jump(uint32_t base)
 
 __attribute__((noreturn)) void stub_main(void)
 {
+#if !BOARD_NORDIC_DFU
+  const int b = bank_valid(BANK_B);
+  complete_staged(b ? bank_header(BANK_B)->seq + 1 : 1);
+  const int a = bank_valid(BANK_A);
+#else
   const uint32_t origin = bank_crc32(payload_start, (uint32_t)(payload_end - payload_start));
   const int a = bank_valid(BANK_A), b = bank_valid(BANK_B);
+#endif
   uint32_t best = 0;
   if (a) best = BANK_A;
   if (b && (!a || bank_header(BANK_B)->seq > bank_header(BANK_A)->seq)) best = BANK_B;
+#if BOARD_NORDIC_DFU
   if (!best || bank_header(best)->origin != origin) {
     const uint32_t seq = best ? bank_header(best)->seq + 1 : 1;
     if (install_payload(seq, origin)) best = BANK_A;
     else if (best && !bank_valid(best)) best = 0;      /* bank A was the newest and is gone now */
   }
+#endif
   if (best) jump(best);
   for (;;) { __WFE(); }                                /* nothing to run: the bootloader is the way in */
 }
@@ -98,6 +138,8 @@ __attribute__((noreturn)) void stub_main(void)
 extern uint32_t __stack_top;
 __attribute__((section(".isr_vector"), used)) const void *const stub_vectors[2] = { &__stack_top, (void *)stub_main };
 
+#if BOARD_NORDIC_DFU
 /* The payload: bank A's image, packed (tools/lzpack.py), linked in at build time. */
 __asm__(".section .payload,\"a\"\n .balign 4\n .global payload_start\npayload_start:\n"
         " .incbin \"" PAYLOAD_BIN "\"\n .balign 4\n .global payload_end\npayload_end:\n .text\n");
+#endif

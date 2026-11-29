@@ -1,13 +1,16 @@
 #pragma once
-/* Two-bank layout, every board (ai/doorman/dongle-fw.md). A bootloader (UF2 or Nordic DFU) installs only
-   a small boot stub with a copy of the firmware as payload; the firmware runs from one of two banks
-   above it and updates itself over USB by writing the other bank. The bootloader is only needed for a
-   first install or a rescue (and a Kuroshin's can't even be entered from software).
+/* Two-bank layout, every board (ai/doorman/dongle-fw.md). A bootloader installs a small boot stub and the
+   firmware: a UF2 bootloader writes bank A itself (a staged header, completed by the stub), a Nordic DFU
+   bootloader installs the stub with a copy of the firmware as payload, which the stub copies into bank A.
+   The firmware runs from one of two banks above the stub and updates itself over USB by writing the
+   other bank. The bootloader is only needed for a first install or a rescue (and a Kuroshin's can't even
+   be entered from software).
 
    bank: [header page, 4 KB][image]. The header is written last, after the image's CRC checked out. The
    stub boots the valid bank with the highest sequence number. Each header carries the CRC of the stub
    payload its chain started from (origin): a different payload means the bootloader installed a new
-   one, which then wins over the banks.
+   one, which then wins over the banks. A staged header (UF2 install images) has magic and sequence still
+   erased and BANK_STAGED in the word after the header; its origin is the image's CRC.
 
    Layouts: "std" (MBR only: Nordic DFU boards and the Pro Micro "nosd" build): stub at 0x1000, banks at
    0x10000 / 0x70000. "sd" (Pro Micro with the SoftDevice area kept): stub at 0x26000, banks at 0x30000 /
@@ -50,6 +53,7 @@
 #define BANK_IMAGE_OFS  0x1000u            /* header page, then the image */
 #define BANK_IMAGE_MAX  (BANK_SIZE - BANK_IMAGE_OFS)
 #define BANK_MAGIC      0x4B42484Fu        /* "OHBK" */
+#define BANK_STAGED     0x5453484Fu        /* "OHST": word 5 of a staged header (tools/mkinstall.py) */
 
 typedef struct { uint32_t magic, seq, size, crc, origin; } bank_header_t;
 

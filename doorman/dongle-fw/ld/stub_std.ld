@@ -1,5 +1,6 @@
 /* Boot stub, layout "std" (src/stub.c, src/banks.h; MBR only: Nordic DFU boards (Holyiot, PCA10059, Kuroshin) and the Pro Micro "nosd" build): at the app start,
-   followed by its payload (bank A's image). Must end below bank A: the linker checks it. */
+   followed by its payload (bank A's image) on the Nordic DFU boards; the UF2 boards ("nosd") have none, their
+   install image writes bank A itself (src/stub.c). Must end below bank A: the linker checks it. */
 MEMORY
 {
   FLASH (rx)  : ORIGIN = 0x00001000, LENGTH = 0x00010000 - 0x00001000

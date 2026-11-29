@@ -105,16 +105,41 @@ ceiling ≈ 8 devices per dongle (needs `DML_SLOTS` and the USB split changed); 
 
 ## Two-bank layout and self-update (0x0020, every board)
 
-* Flash: a boot stub at the app start (0x1000; 0x26000 for the Pro Micro "sd" build), with bank A's image
-  as payload; then bank A and bank B, each a 4 KB header page + image (`src/banks.h`):
+* Flash: a boot stub at the app start (0x1000; 0x26000 for the Pro Micro "sd" build); then bank A and bank B, each a 4 KB header page + image (`src/banks.h`):
   "std" A 0x10000 / B 0x70000 (0x60000 each), "sd" A 0x30000 / B 0x8E000 (0x5E000 each, to the pairing
   page). nRF52833: "833_uf2" A 0x10000 / B 0x30000 (0x20000 each), "833_sd" (S140 7.3.0, the stub
   at 0x27000) A 0x32000 / B 0x48000 (0x16000 each, to 0x5E000, below the pairing page 0x5F000). Header: magic "OHBK", sequence, size, CRC32, origin (CRC of the stub payload the chain started from).
-* The stub boots the valid bank with the highest sequence. With no valid bank, or when the newest bank's
-  origin isn't its payload (a bootloader just installed a new one), it installs its payload into bank A
-  first (sequence + 1). So a bootloader flash always takes effect (rescue, downgrade).
-* The payload is bank A's image packed (`src/lz_unpack.h`, `tools/lzpack.py`; about 89 %): the "sd" stub has
-  only 0x26000-0x30000 for itself and the payload. The stub unpacks it straight into bank A and writes the
+* The stub boots the valid bank with the highest sequence. What a bootloader installs (first install,
+  rescue, downgrade) always takes effect, in one of two ways by the board's bootloader:
+* UF2 boards (Pro Micro sd/nosd, the generic UF2 boards): the install image writes bank A itself
+  (`tools/mkinstall.py`): the stub (464 B), a staged header {magic and sequence erased, size, CRC, origin =
+  the CRC, "OHST" in word 5; the rest of its 256 B erased} and bank A's image at its address, in that order.
+  The Adafruit bootloader writes each 256 B block where it says and checks neither size nor CRC, so the
+  install image is limited only by the bank (sd 380,928 B). On boot the stub checks the staged image's CRC,
+  then writes the sequence (bank B's + 1, or 1) and then the magic: both only clear bits of erased words,
+  and each header word is written twice since its erase (the bootloader's page write, the stub), the chip's
+  n_WRITE. If power was lost in one of those two writes (the sequence written or torn, the magic torn), the
+  next boot erases the header page and writes the whole header again from a copy, magic last; a power loss
+  during that leaves bank A invalid, as a cut copy does. A copy cut short leaves bank A staged and invalid
+  (the bootloader writes the header page before any image page): bank B runs if valid, else nothing until
+  the copy is repeated. Older firmware and stubs read a staged header as an invalid bank; an older install
+  image flashed over a staged install (or the other way round) takes effect as usual. The build checks each
+  UF2 block by block (`mkinstall.py check`: aligned, family, numbered, ascending, at most the bootloader's
+  block count, only the stub and bank A and below the app area's end of bootloader 0.6.0 and older (0xAD000
+  nRF52840, 0x6D000 nRF52833), exactly the install's blocks and bytes). `make stubtest` runs every board's
+  stub in an emulator (unicorn) against models of the flash (bit-clearing writes, READY, n_WRITE, torn
+  writes), the bootloader (one cached page, written out on a page change) and the bank updates: installs,
+  bank updates both ways, re-flashing while bank B is newest, cut copies, blocks out of order, power loss
+  and torn writes in the stub (and again during the rewrite), a damaged image, a 370 KB image, the vectors
+  each bank is entered with, and with `OLD=<build dir>` the older format over the new and back (CI builds
+  that from 58baac8).
+* Nordic DFU boards (Holyiot, PCA10059, Kuroshin, the generic DFU boards): the bootloader CRC-checks and
+  write-protects the image it installed on every boot, so nothing in it may change and bank A can't be in
+  it. The stub carries bank A's image as payload: with no valid bank, or when the newest bank's origin isn't
+  its payload (a bootloader just installed a new one), it installs its payload into bank A first
+  (sequence + 1). Limit: the stub region, 61,440 B (std).
+* The payload is bank A's image packed (`src/lz_unpack.h`, `tools/lzpack.py`; about 89 %), which the "sd"
+  stub needed while it carried one (only 0x26000-0x30000 for itself and the payload). The stub unpacks it straight into bank A and writes the
   header only once the CRC the payload names matches. Every build unpacks each payload again on the host with
   the stub's own code (`tools/lzcheck.c`) and fails if it isn't the bank image byte for byte. Only install
   images changed: bank images and self-updates are as before, and a dongle keeps its stub until a bootloader
@@ -127,9 +152,15 @@ ceiling ≈ 8 devices per dongle (needs `DML_SLOTS` and the USB split changed); 
   and restarts. A failed or interrupted update leaves the running bank as it was. `dongle.py bank-update`,
   the dongle manager's Update button and the installer do this; the bootloader is only for a first
   install or a rescue.
-* Build outputs: `doorman_dongle_<board>.hex/.uf2` (stub + payload, for bootloaders) and
+* Build outputs: `doorman_dongle_<board>.hex/.uf2` (the install image: staged for UF2 boards, stub + payload
+  for Nordic DFU) and
   `doorman_dongle_<board>_a.bin / _b.bin` (bank images), packed into the board's zip.
   cmd 0x01 byte 59: the running bank (1 A, 2 B).
 * Verified 2026-11-21: Pro Micro (sd) converted through UF2, two bank updates both ways, a bootloader
   flash of a different build won over the banks and a second one brought the first back; Kuroshin bank
   updates both ways; an update interrupted after the erase and half the writes left the old bank running.
+* Verified 2026-11-29, staged install on a fresh nice!nano clone (UF2 Bootloader 0.6.0, S140 6.1.1, sd): the
+  first install booted bank A with sequence 1; bank updates both ways; re-flashing while bank B was newest
+  took over in A; the older stub + payload UF2 over it and the staged one back again both took effect; a
+  300 KB image booted from bank A; a copy of half the blocks (block count cut, so the bootloader reset on its
+  own) left bank B running and a full copy then took over.

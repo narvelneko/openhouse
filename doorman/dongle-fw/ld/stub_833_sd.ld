@@ -1,6 +1,6 @@
 /* Boot stub, layout "833_sd" (src/stub.c, src/banks.h; nRF52833 whose bootloader keeps S140 7.3.0: the SoftDevice
-   area (0x1000-0x26FFF) is left alone): at the app start, followed by its payload (bank A's image). Must end below
-   bank A: the linker checks it. */
+   area (0x1000-0x26FFF) is left alone): at the app start. A UF2 board: no payload, the install image writes bank A itself (src/stub.c).
+   Must end below bank A: the linker checks it. */
 MEMORY
 {
   FLASH (rx)  : ORIGIN = 0x00027000, LENGTH = 0x00032000 - 0x00027000
