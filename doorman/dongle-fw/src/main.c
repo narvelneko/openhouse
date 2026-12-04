@@ -43,6 +43,9 @@ extern uint32_t __isr_vector[];
 #ifndef BOARD_HAS_WS2812_SPI
 #define BOARD_HAS_WS2812_SPI 0
 #endif
+#ifndef BOARD_RGB_OUTPUTS
+#define BOARD_RGB_OUTPUTS 0   /* the board file's led rgb_outputs */
+#endif
 #define HAVE_RGB (BOARD_HAS_RGB || BOARD_HAS_WS2812_SPI)
 #if BOARD_HAS_WS2812_SPI
 /* Single WS2812B driven over 4 MHz SPIM2 (one 8-bit SPI frame per WS2812 bit: 0x70 = 1, 0x40 = 0). */
@@ -90,6 +93,19 @@ static uint16_t led_seq[4];
 static uint8_t led_pwm_on;
 static void led_pwm_init(void)
 {
+#if BOARD_RGB_OUTPUTS
+  /* The PWM drives only a pin the GPIO has as an output, and the Adafruit bootloader puts every pin back in its
+     reset state (an input, disconnected) before it starts the app: only the plain LED's pin (LED_INIT) would be
+     one. So each RGB pin: off first (the idle level), then an output, standard drive (the Doorman Dongle's red
+     and blue are low-frequency pins; 1 kHz is well inside their 10 kHz). */
+  for (int i = 0; i < LED_N; i++) {
+    NRF_GPIO_Type *const g = led_pins[i] >= 32 ? NRF_P1 : NRF_P0;
+    const uint32_t bit = 1u << (led_pins[i] & 31u);
+    if (LED_ACTIVE_LOW) g->OUTSET = bit; else g->OUTCLR = bit;
+    g->PIN_CNF[led_pins[i] & 31u] = (GPIO_PIN_CNF_DIR_Output << GPIO_PIN_CNF_DIR_Pos) |
+      (GPIO_PIN_CNF_INPUT_Disconnect << GPIO_PIN_CNF_INPUT_Pos) | (GPIO_PIN_CNF_DRIVE_S0S1 << GPIO_PIN_CNF_DRIVE_Pos);
+  }
+#endif
   for (int i = 0; i < LED_N; i++) NRF_PWM0->PSEL.OUT[i] = led_pins[i];
   for (int i = LED_N; i < 4; i++) NRF_PWM0->PSEL.OUT[i] = 0xFFFFFFFFu;
   NRF_PWM0->MODE = 0; NRF_PWM0->PRESCALER = 4;              /* 1 MHz */
@@ -110,8 +126,17 @@ static void led_set(uint8_t r, uint8_t g, uint8_t b)
   const uint8_t v[3] = { r, g, b };
   if (!memcmp(v, last, LED_N)) return;
   memcpy(last, v, 3);
+#ifdef BOARD_RGB_SCALE_R
+  /* Colour balance (the board file's rgb_scale): one LED's red can be several times brighter than its green and
+     blue at the same duty, so each channel's full brightness is scaled down to its percentage. */
+  static const uint8_t scale[3] = { BOARD_RGB_SCALE_R, BOARD_RGB_SCALE_G, BOARD_RGB_SCALE_B };
+#endif
   for (int i = 0; i < LED_N; i++) {
+#ifdef BOARD_RGB_SCALE_R
+    const uint16_t c = (uint16_t)(v[i] * scale[i] * RGB_TOP / (255u * 100u));
+#else
     const uint16_t c = (uint16_t)(v[i] * RGB_TOP / 255u);
+#endif
     led_seq[i] = LED_ACTIVE_LOW ? c : (uint16_t)(RGB_TOP - c);
   }
   NRF_PWM0->TASKS_SEQSTART[0] = 1;
@@ -199,6 +224,55 @@ void POWER_CLOCK_IRQHandler(void) {
     if (NRF_POWER->EVENTS_USBPWRRDY)   { NRF_POWER->EVENTS_USBPWRRDY = 0;   tusb_hal_nrf_power_event(2); }
 }
 void USBD_IRQHandler(void) { tud_int_handler(0); }
+
+#if BOARD_HAS_BUTTON
+/* ---------- the board's button (the Doorman Dongle's SW1 on P1.04, to GND) ----------
+   Polled from the main loop, once a cycle: a press only has to be seen, not timed to the microsecond, so no GPIOTE
+   and no interrupt. Debounced: a level counts once it held for BTN_DEBOUNCE_MS. What a press does is decided when
+   it ends, by how long it was held:
+     short (< 3 s)    wakes the light (dark after a minute with nothing changing) for another minute;
+     long (3-10 s)    opens pairing for BTN_PAIR_SECS, as the host's pair command does;
+     very long (10 s+) nothing: clearing pairings stays a host action (dongle.py forget), never a held button.
+   Held while plugging in is the bootloader's (Adafruit UF2: BUTTON_DFU enters DFU). One still held when the app
+   starts (the bootloader didn't look, or the app came up through the stub after a reset) is ignored until released,
+   so it doesn't open pairing behind the user's back. */
+#define BTN_GPIO (BOARD_BUTTON_PORT ? NRF_P1 : NRF_P0)
+#define BTN_DEBOUNCE_MS 20u
+#define BTN_PAIR_MS     3000u
+#define BTN_NOTHING_MS  10000u
+#define BTN_PAIR_SECS   30          /* dongle.py pair's default */
+/* Down: debounced state, starting "down" so a button held at boot first has to be seen up. Armed: seen up once. */
+static uint8_t btn_down = 1, btn_raw = 1, btn_armed, btn_wake;
+static uint32_t btn_raw_ms, btn_down_ms;
+static void button_init(void)
+{
+    /* Input with the internal pull-up (no resistor on the board), standard drive: P1.04 is a low-frequency pin. */
+    BTN_GPIO->PIN_CNF[BOARD_BUTTON_PIN] =
+        (GPIO_PIN_CNF_DIR_Input << GPIO_PIN_CNF_DIR_Pos) | (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos) |
+        (BOARD_BUTTON_PULL << GPIO_PIN_CNF_PULL_Pos) | (GPIO_PIN_CNF_DRIVE_S0S1 << GPIO_PIN_CNF_DRIVE_Pos);
+}
+/* Once a main-loop pass. Returns what a held button would do if let go now, for the light: 0 nothing yet (or not
+   held), 1 open pairing (held 3 s), 2 nothing (held 10 s). */
+static int button_poll(void)
+{
+    const uint8_t hi = (uint8_t)((BTN_GPIO->IN >> BOARD_BUTTON_PIN) & 1u);
+    const uint8_t raw = BOARD_BUTTON_ACTIVE_LOW ? !hi : hi;
+    if (raw != btn_raw) { btn_raw = raw; btn_raw_ms = ms_ticks; }
+    else if (raw != btn_down && ms_ticks - btn_raw_ms >= BTN_DEBOUNCE_MS) {
+        btn_down = raw;
+        if (!btn_armed) { if (!raw) btn_armed = 1; return 0; }     /* held since boot: its release only arms it */
+        btn_wake = 1;                                               /* either edge: the light shows the state */
+        if (raw) btn_down_ms = ms_ticks;
+        else {
+            const uint32_t held = ms_ticks - btn_down_ms;
+            if (held >= BTN_PAIR_MS && held < BTN_NOTHING_MS) link_pair_open(BTN_PAIR_SECS);
+        }
+    }
+    if (!btn_down || !btn_armed) return 0;
+    const uint32_t held = ms_ticks - btn_down_ms;
+    return held >= BTN_NOTHING_MS ? 2 : held >= BTN_PAIR_MS ? 1 : 0;
+}
+#endif
 
 /* ---------- command handling ---------- */
 static uint32_t boot_resetreas, usb_rx, usb_tx;
@@ -341,6 +415,9 @@ static int handle(const uint8_t *in, uint16_t len, uint8_t *out, uint8_t *action
         put16(d + 24, tu_asserts); put16(d + 26, tu_assert_line); put16(d + 28, usb_resets); put16(d + 30, usb_suspends);
         put32(d + 32, usb_defers); put16(d + 36, task_gap_max);   /* under HANG_MS, or an erase */
         put32(d + 38, ms_ticks - cmd_ms);
+#if BOARD_HAS_BUTTON
+        d[42] = (uint8_t)(2 | (btn_armed && btn_down));    /* bit 1: has a button; bit 0: pressed (debounced) */
+#endif
         break;
     case CMD_BANK_BEGIN: {
         uint32_t size, crc; memcpy(&size, in + 2, 4); memcpy(&crc, in + 6, 4);
@@ -408,7 +485,12 @@ static int handle(const uint8_t *in, uint16_t len, uint8_t *out, uint8_t *action
     case CMD_DFU_UF2: case CMD_DFU_SERIAL: case CMD_RESET: case CMD_CRASH_TEST:
         *action = in[0]; d[0] = len > 2 ? in[2] : 0; break;   /* after the reply has gone out */
     case CMD_CLEAR_CRASH: crash->magic = 0; NRF_POWER->GPREGRET2 = 0; break;
-    case CMD_RADIO_RSSI_SCAN: if (len < 3) st = ST_BAD_ARG; break;   /* runs between cycles */
+    case CMD_RADIO_RSSI_SCAN:                   /* [first][antenna]: absent (0) is the default one */
+        if (len < 3) { st = ST_BAD_ARG; break; }
+#if BOARD_HAS_ANTSW
+        link_scan_antenna(len > 3 ? in[3] : 0);
+#endif
+        break;                                  /* runs between cycles */
     default: if (!link_cmd(in, d, &st)) st = ST_BAD_CMD;
     }
     out[2] = st;
@@ -511,14 +593,28 @@ int main(void) {
     SCB->VTOR = (uint32_t)__isr_vector;     /* our own table, whatever the bootloader/MBR set */
     NRF_NVMC->ICACHECNF = NVMC_ICACHECNF_CACHEEN_Msk;   /* off after reset: every fetch waited on flash (decoding ~3x slower) */
     __DSB(); __ISB();
-#if BOARD_REGOUT0_3V0
+#if BOARD_HAS_ANTSW
+    /* An antenna switch: antenna A from the first instruction on. Its control pin is hi-Z through reset and the
+       bootloader (a pull-up on the Doorman Dongle holds A); drive it so it never floats against leakage. Standard
+       drive (S0S1): the Doorman Dongle's P1.02 is a low-frequency pin next to the radio. Level first, then the
+       direction, so it never glitches to B. */
+    if (BOARD_ANTSW_A_HIGH) (BOARD_ANTSW_PORT ? NRF_P1 : NRF_P0)->OUTSET = 1u << BOARD_ANTSW_PIN;
+    else (BOARD_ANTSW_PORT ? NRF_P1 : NRF_P0)->OUTCLR = 1u << BOARD_ANTSW_PIN;
+    (BOARD_ANTSW_PORT ? NRF_P1 : NRF_P0)->PIN_CNF[BOARD_ANTSW_PIN] =
+        (GPIO_PIN_CNF_DIR_Output << GPIO_PIN_CNF_DIR_Pos) | (GPIO_PIN_CNF_INPUT_Disconnect << GPIO_PIN_CNF_INPUT_Pos) |
+        (GPIO_PIN_CNF_DRIVE_S0S1 << GPIO_PIN_CNF_DRIVE_Pos);
+#endif
+#if BOARD_REGOUT0_3V0 || BOARD_REGOUT0_3V3
     /* The PCA10059 runs straight off USB (VDDH), and a blank chip sets its GPIO supply (REGOUT0) to
        1.8 V: too low to light the LEDs well. Like Nordic's board code: once, 3.0 V. Only clears bits
-       of a UICR word still at its erased value, so no erase, and only when nothing set it yet. */
+       of a UICR word still at its erased value, so no erase, and only when nothing set it yet. The
+       Doorman Dongle wants 3.3 V (its blue and green LEDs, and its antenna switch's control level); a
+       chip some other code already set (to 3.0 V, say) keeps that: raising it would need a UICR erase. */
     if ((NRF_POWER->MAINREGSTATUS & POWER_MAINREGSTATUS_MAINREGSTATUS_Msk) &&
         (NRF_UICR->REGOUT0 & UICR_REGOUT0_VOUT_Msk) == (UICR_REGOUT0_VOUT_DEFAULT << UICR_REGOUT0_VOUT_Pos)) {
         NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Wen; while (!NRF_NVMC->READY) {}
-        NRF_UICR->REGOUT0 = (NRF_UICR->REGOUT0 & ~UICR_REGOUT0_VOUT_Msk) | (UICR_REGOUT0_VOUT_3V0 << UICR_REGOUT0_VOUT_Pos);
+        NRF_UICR->REGOUT0 = (NRF_UICR->REGOUT0 & ~UICR_REGOUT0_VOUT_Msk) |
+            ((BOARD_REGOUT0_3V3 ? UICR_REGOUT0_VOUT_3V3 : UICR_REGOUT0_VOUT_3V0) << UICR_REGOUT0_VOUT_Pos);
         while (!NRF_NVMC->READY) {}
         NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren; while (!NRF_NVMC->READY) {}
         NVIC_SystemReset();   /* takes effect at the next reset */
@@ -526,6 +622,9 @@ int main(void) {
 #endif
     __enable_irq();                         /* don't rely on the bootloader leaving PRIMASK clear */
     LED_INIT(); LED_ON();                   /* LED on: main() reached */
+#if BOARD_HAS_BUTTON
+    button_init();                          /* early: the pull-up has settled long before the first look */
+#endif
     boot_resetreas = NRF_POWER->RESETREAS;
     NRF_POWER->RESETREAS = 0xFFFFFFFF;
     if (boot_resetreas & (POWER_RESETREAS_RESETPIN_Msk) || boot_resetreas == 0) NRF_POWER->GPREGRET2 = 0;
@@ -601,18 +700,32 @@ int main(void) {
         else if (sat == 3) { period = 500; on = 250; }
         else { period = 1000; on = 1000; }
         const int lit = ms_ticks % period < on; (void)lit;   /* (no LED on some boards) */
+#if BOARD_HAS_BUTTON
+        const int btn = button_poll(); (void)btn;
+#endif
 #if BOARD_HAS_LED || BOARD_HAS_WS2812_SPI
         /* The light goes dark once nothing has changed for a minute, so a dongle doesn't light up a room
            all night (unless keep-LED-always-on is enabled via cmd 0x4D). On after power-up and while pairing. */
         static uint32_t shown = ~0u, changed_ms;
         const uint32_t state = link_led_state() | (tud_mounted() ? 0x80000000u : 0);
         if (state != shown) { shown = state; changed_ms = ms_ticks; }
+#if BOARD_HAS_BUTTON
+        if (btn_wake) { btn_wake = 0; changed_ms = ms_ticks; }  /* a press: another minute of light */
+#endif
         const int awake = link_led_always() || link_pairing() || ms_ticks - changed_ms < 60000u;
         const uint8_t pl = pulse(ms_ticks, 2000);
         const uint8_t pl1 = pulse(ms_ticks, 1000);
         const uint8_t pl05 = pulse(ms_ticks, 500);
 #if HAVE_RGB
         LED_OFF();                                              /* (its plain green LED: the RGB one shows it all) */
+#if BOARD_HAS_BUTTON
+        /* A board with a button opens pairing itself, so it shows it: cyan while held long enough to open it, red
+           once held so long that letting go does nothing; while open, a quick cyan flash. */
+        if (btn == 1) led_set(0, 255, 255);
+        else if (btn == 2) led_set(255, 0, 0);
+        else if (link_pairing()) led_set(0, ms_ticks % 400 < 200 ? 255 : 0, ms_ticks % 400 < 200 ? 255 : 0);
+        else
+#endif
         if (!awake) led_set(0, 0, 0);
         else if (sat == 2) led_set(255, 200, 0);                /* relaying: solid yellow */
         else if (sat == 1) led_set(pl, (uint8_t)(pl * 4 / 5), 0);   /* standby: slow yellow fade (2 s) */

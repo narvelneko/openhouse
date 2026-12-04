@@ -4,7 +4,13 @@
   dongle.py info | stats | echo TEXT | reset | crash-clear
   dongle.py bootinfo                 read INFO_UF2.TXT from a mounted UF2 drive (no flashing)
   dongle.py flash sd|nosd|FILE.uf2   app -> UF2 bootloader -> copy -> wait for the app to return
-  dongle.py scan                     RSSI per 1 MHz channel 2400..2500 MHz (pauses the link)
+  dongle.py scan [a|b]               RSSI per 1 MHz channel 2400..2500 MHz (pauses the link); a / b: on that
+                                     antenna (boards with an antenna switch; default A, or the forced one)
+  dongle.py ant [auto|a|b] [NAME=N ...] [defaults]   antenna diversity (boards with a switch, RAM only):
+                                     mode, and hyst explore backoff fails loss samples hold (cmd 0x70);
+                                     no arguments: what is in effect. "antenna" and --NAME N work too
+  dongle.py antstats [SECS|watch] [clear]   per device: polls, loss, RSSI on each antenna, preferred one
+                                     (cmd 0x71; also "ant stats ...")
   dongle.py stats | link on|off | listen [SECS]   tracker link counters / frame rates
   dongle.py signal [SECS [SLOT]]     signal strength both ways + where polls get lost
   dongle.py slots | pair [SECS [SLOT [any]]] | forget SLOT|all | channels | slotstats SLOT
@@ -118,10 +124,12 @@ def flash(arg):
         time.sleep(0.3)
     sys.exit("app did not come back within 15 s (check with bootinfo / dmesg)")
 
-def scan():
+def scan(ant=""):
     h = open_dev(); rows = []
+    a = {"": 0, "a": 1, "b": 2}.get(ant.lower())             # [first][antenna]: 0 the default (older firmware ignores it)
+    if a is None: sys.exit("scan [a|b]")
     for first in (0, 60):
-        st, d = cmd(h, 0x22, bytes([first]), 3000); rows += list(d[:60])
+        st, d = cmd(h, 0x22, bytes([first, a]), 3000); rows += list(d[:60])
     for ch in range(101):
         v = rows[ch]
         if v == 0xFF: continue
@@ -349,6 +357,88 @@ def sync(secs):
         if time.time() - t >= secs: break
         time.sleep(1)
 
+# Antenna diversity (boards with an antenna switch, the Doorman Dongle; link.c over antsel.h): cmd 0x70 mode and
+# tuning (RAM only: defaults again at every start), cmd 0x71 counters per partner. A board without a switch (and
+# firmware from before them) answers both with status 1.
+ANT_FIELDS = "mode hyst explore backoff fails loss samples hold".split()       # 0x70's fields, in request order
+ANT_MODES = ("auto", "a", "b")
+ANT_WHY = "pref retry explore forced held".split()                             # antsel.h ANTSEL_WHY_*
+NO_ANTSW = "this dongle has no antenna switch (or its firmware predates cmds 0x70 / 0x71)"
+
+def ant_args(a):
+    """ant's words -> 0x70's [set][flags][8 values]: auto|a|b, NAME=N (or --NAME N), defaults (every field back
+    to its default first, then whatever else is given)."""
+    setm = flags = 0; v = [0] * 8; a = list(a)
+    while a:
+        x = a.pop(0)
+        if x.lower() in ANT_MODES: k, n = 0, ANT_MODES.index(x.lower())
+        elif x.lstrip("-") == "defaults": flags |= 1; continue
+        else:
+            name, eq, n = x.lstrip("-").partition("=")
+            if name not in ANT_FIELDS[1:]:
+                sys.exit(f"ant: what is {x!r}? (auto|a|b, {' '.join(f + '=N' for f in ANT_FIELDS[1:])}, defaults)")
+            if not eq and x.startswith("--") and a: n = a.pop(0)               # --hyst 6 as well as hyst=6
+            try: n = int(n, 0)
+            except ValueError: sys.exit(f"ant: {name} takes a number, not {n!r}")
+            if not 0 <= n <= 255: sys.exit(f"ant: {name} {n} doesn't fit a byte (0-255)")
+            k = ANT_FIELDS.index(name)
+        setm |= 1 << k; v[k] = n
+    return setm, flags, v
+
+def ant_mode(m):
+    return ["auto", "A only", "B only"][m] if m < 3 else str(m)
+
+def ant(a):
+    """Read (no arguments) or change the mode and tuning, then print what is in effect."""
+    setm, flags, v = ant_args(a)
+    st, d = cmd(open_dev(), 0x70, bytes([setm, flags] + v))
+    if st == 1: sys.exit(NO_ANTSW)
+    if st: sys.exit(f"refused, nothing changed: hyst 0-40, loss 1-100, samples 1 or more (status {st})")
+    cur, dflt = d[1:9], d[11:19]
+    unit = {"hyst": " dB", "loss": "%"}
+    print(f"antenna switch: mode {ant_mode(cur[0])}, on {'AB'[d[9] & 1]} now ({d[10]} slots){', changed' if setm or flags else ''}")
+    print("  " + "  ".join(f"{k} {cur[i]}{unit.get(k, '')}" + ("" if cur[i] == dflt[i] else f" (default {dflt[i]})")
+                           for i, k in enumerate(ANT_FIELDS) if i))
+
+ANT_HDR = (f"  {'':11} pref last why    | {'A polls':>8} {'lost':>6} {'recent':>6} {'dBm':>6} {'age':>3}"
+           f" | {'B polls':>8} {'lost':>6} {'recent':>6} {'dBm':>6} {'age':>3} | switches retries held")
+
+def ant_row(name, d):
+    """One 0x71 partner page as a table row (ANT_HDR): per antenna its polls, the share of them unanswered, the
+    firmware's recent loss (about the last 64 polls on it), smoothed RSSI and polls since it last answered."""
+    pa, aa, pb, ab = struct.unpack_from("<4I", d, 6); ra, rb = struct.unpack_from("<2H", d, 22)
+    la, lb, sw = struct.unpack_from("<3H", d, 30); rt, rok = struct.unpack_from("<2I", d, 36)
+    def one(polls, answers, r16, loss, age):
+        if not polls: return f"{'-':>8} {'':6} {'':6} {'':6} {'':3}"
+        return (f"{polls:8d} {100 * (polls - answers) / polls:5.1f}% {100 * loss / 4096:5.1f}%"
+                f" {f'{-r16 / 16:.1f}' if r16 else '-':>6} {'old' if age == 255 else age:>3}")   # 0: no RSSI yet
+    why = ANT_WHY[d[45]] if d[45] < len(ANT_WHY) else str(d[45])
+    return (f"  {name:11} {'AB'[d[1] & 1]:>4} {'AB'[d[2] & 1]:>4} {why:7}| {one(pa, aa, ra, la, d[28])}"
+            f" | {one(pb, ab, rb, lb, d[29])} | {sw:8d} {f'{rok}/{rt}':>7} {d[44]:4d}")
+
+def antstats(secs, clear):
+    """The dongle's antenna counters, then a row per partner that has been polled; every second for SECS
+    (watch: until ^C). clear: zero them all after the first read."""
+    h = open_dev(); t = time.time()
+    st, p = cmd(h, 0x70, b"\0\0")                  # a read: how many slots
+    if st == 1: sys.exit(NO_ANTSW)
+    pages = [(f"slot {k}", k) for k in range(p[10])] + [(f"repeater {k}", 0x80 + k) for k in range(2)] + [("main", 0xFE)]
+    while True:
+        st, g = cmd(h, 0x71, b"\xff")
+        if st == 1: sys.exit(NO_ANTSW)
+        ba, bb, ja, jb, rp, rpok = struct.unpack_from("<6I", g, 4)
+        print(f"mode {ant_mode(g[1])}, antenna {'AB'[g[2] & 1]} now, {'repeater' if g[3] else 'main'} | JOIN beacons"
+              f" A {ba} (answered {ja}) B {bb} ({jb}) | re-polls on the other antenna {rpok}/{rp}"
+              f" | last scan on {'AB'[g[28] & 1]}")
+        rows = []
+        for name, pg in pages:
+            st, d = cmd(h, 0x71, bytes([pg]))                # status 2: no such repeater id on this firmware
+            if st == 0 and (struct.unpack_from("<I", d, 6)[0] or struct.unpack_from("<I", d, 14)[0]): rows.append(ant_row(name, d))
+        print("\n".join([ANT_HDR] + rows) if rows else "  nothing polled yet", flush=True)
+        if clear: cmd(h, 0x71, bytes([0xFF, 1])); clear = False
+        if time.time() - t >= secs: break
+        time.sleep(1)
+
 def main():
     a = sys.argv[1:] or ["info"]
     c = a[0]
@@ -358,6 +448,7 @@ def main():
         print(dict(zip("usb_rx usb_tx uptime_ms".split(), struct.unpack_from("<3I", d))))
         print(dict(zip("asserts last_assert_line bus_resets suspends dma_defers max_task_gap_ms ms_since_command".split(),   # 0 before 0x0056
                        struct.unpack_from("<4HIHI", d, 24))))
+        if len(d) > 42 and d[42] & 2: print("button", "pressed" if d[42] & 1 else "up")   # a board with one (byte 42)
         for k in range(6):
             s = slot_stats(h, k)
             if s["polls"]: print(f"slot {k}:", s)
@@ -404,7 +495,12 @@ def main():
         d = wait_drive(3)
         print(open(os.path.join(d, "INFO_UF2.TXT")).read() if d else "no UF2 drive mounted")
     elif c == "flash": flash(a[1])
-    elif c == "scan": scan()
+    elif c == "scan": scan(a[1] if len(a) > 1 else "")
+    elif c in ("ant", "antenna") and a[1:2] != ["stats"]: ant(a[1:])
+    elif c in ("antstats", "ant", "antenna"):                # antstats, or ant / antenna stats
+        w = [x.lstrip("-") for x in a[1 + (c != "antstats"):]]
+        n = [x for x in w if x not in ("clear", "watch")]
+        antstats(float("inf") if "watch" in w else float(n[0]) if n else 0, "clear" in w)
     elif c == "bank-update": bank_update(a[1] if len(a) > 1 else BUILD)
     elif c == "repeater": repeater(a[1:])
     else: print(__doc__)

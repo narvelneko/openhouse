@@ -18,6 +18,8 @@
  *   9. Boot import from both legacy pairing pages keeps the slot data and repeater settings.
  *  10. A follower that missed a change of period, with the leader back on the old one: which phases its tail
  *      listens find without the retry scan (spare tails, sibling turns, probe turns), also while relaying.
+ *  11. Antenna diversity (antsel.h, a board with antsw): over the in-step schedule of ranks 0-3, the join channel's
+ *      beacons and its listens each take both antennas, in turn.
  *   hop_test            exit status 0 when every check passed */
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +44,7 @@ static uintptr_t test_pair_page;
 #undef BOARD_PAIR_PAGE
 #define BOARD_PAIR_PAGE test_pair_page
 #include "../dongle-fw/src/link.c"
+#include "antsel.h"   /* (link.c only includes it for a board with antsw; built here as the Pro Micro) */
 
 volatile uint32_t ms_ticks;
 NRF_RADIO_Type stub_radio;
@@ -2158,6 +2161,39 @@ static void test_link_keys(void)
   list_reset();
 }
 
+/* The join channel's antennas on a board with a switch (link.c's ant_join, antsel_turn): run the in-step schedule
+   (sy_schedule) of a leader and followers of rank 1-3 and give each beacon and each listen its antenna. A dongle
+   that hears another one only on one antenna has to get its beacons on that antenna too, so both kinds must take
+   both. One toggle shared by the two kinds didn't: per SYNC_EVERY cycles the leader beacons once and listens 3
+   times, a rank-1 follower listens once and beacons once, so every beacon (and, rank 1, every listen) landed on the
+   same antenna. */
+static void test_join_antennas(void)
+{
+  const antsel_params_t P = ANTSEL_PARAMS_DEFAULT;
+  for (unsigned rank = 0; rank < 4; rank++) {
+    memset(sy_peer, 0, sizeof sy_peer);
+    sy_mode = rank ? SY_FOLLOW : SY_LEAD; sy_rank = (uint8_t)rank; net_base = 0x41010105u + rank;
+    sy_probe_left = sy_probe_shift = sy_sibling_rx = 0;
+    uint8_t btog = 0, ltog = 0;
+    unsigned bcn[2] = { 0, 0 }, lst[2] = { 0, 0 };
+    int tx, rx;
+    for (unsigned period = 0; period < 64; period++)
+      for (sy_cnt = 0; sy_cnt < SYNC_EVERY; sy_cnt++) {
+        sy_schedule(&tx, &rx);
+        if (tx) bcn[antsel_turn(&P, &btog)]++;
+        else if (rx != SY_RX_NONE) lst[antsel_turn(&P, &ltog)]++;
+      }
+    CHECK(bcn[0] && bcn[0] + 1 >= bcn[1] && bcn[1] + 1 >= bcn[0], "rank %u: beacons A %u, B %u: want both, in turn",
+          rank, bcn[0], bcn[1]);
+    CHECK(lst[0] && lst[0] + 1 >= lst[1] && lst[1] + 1 >= lst[0], "rank %u: listens A %u, B %u: want both, in turn",
+          rank, lst[0], lst[1]);
+  }
+  /* a forced antenna: everything on it */
+  antsel_params_t pb = ANTSEL_PARAMS_DEFAULT; pb.mode = ANTSEL_ONLY_B;
+  uint8_t tog = 0;
+  CHECK(antsel_turn(&pb, &tog) == ANTSEL_B && antsel_turn(&pb, &tog) == ANTSEL_B && tog == 0, "B only: B, toggle untouched");
+}
+
 int main(void)
 {
   test_master_equal(0, 20000);
@@ -2214,6 +2250,7 @@ int main(void)
   test_coast_steady();
   radio_step = NULL; run_radio_clock = 0;
   test_current_join_lag();
+  test_join_antennas();
   printf("hop_test: %d checks, %d failed\n", checks, fails);
   return fails != 0;
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Everything on one capture: dump the frames its devices sent (a replay through lhtool), round-trip them
 # through the codec at the answer sizes and poll periods of 4, 6 and 8 devices, time the radio's batch path
-# on the emulated Cortex-M4 for one device, and run the cycle simulation.
+# on the emulated Cortex-M4 for one device, and run the cycle and antenna diversity simulations.
 #   doorman/test/run.sh CAPTURE.lhraw [LHTOOL] [PYTHON]
 # LHTOOL defaults to build-linux/lhtool, PYTHON to python3 (it needs unicorn for the timing; skipped without).
 set -e
@@ -34,3 +34,5 @@ echo "== the synthetic LH2 stream through the codec (5 devices, 4 bases, density
 "$out/codec_roundtrip" "$out/gen.bin" 10 176
 echo "== cycle simulation"
 "$out/cycle_sim"
+echo "== antenna diversity simulation (Doorman Dongle, antsel.h)"
+"$out/antsel_sim"
