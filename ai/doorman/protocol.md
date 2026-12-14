@@ -265,9 +265,10 @@ and `doorman_link.py`. Older two-interface firmware isn't supported.
 
 * Commands go out on interface 0 as `[cmd][seq][args]`. Replies come back as
   `[cmd][seq][status][61 B data]`. Every program on the dongle sees every reply, so seq ranges
-  are split: **the driver uses 1..127, tools (dongle manager, installer, scripts) 128..255**.
-  Reusing one range let the driver take the manager's slots-6-7 live reply as its own and drop
-  every device.
+  are split: **the driver uses 1..127, scripts (`dongle.py`, `doorman_link.py`) 128..191, the
+  dongle manager and installer 192..255**. Reusing one range let the driver take the manager's
+  slots-6-7 live reply as its own and drop every device, and a script's 0x25 reply taken by the
+  manager cleared a slot's name.
 * Stream reports are `[0x80][slot][n][whole [len][frame] items]`. Every report stands alone,
   so readers never desync.
 * A frame too big for one report (feature replies, up to 64 B) comes as consecutive

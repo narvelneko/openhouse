@@ -19,7 +19,7 @@
   load.py timing [0|1|3]       the timing mode (0x2D; 3: timer-started POLLs, the default), cycle and slot
 
 Filler frames are type 'Z': the dongle and the host carry them like data, the driver skips them.
-Runs next to the driver (its commands use seq 128..255).
+Runs next to the driver (its commands use seq 128..191).
 """
 import os, struct, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

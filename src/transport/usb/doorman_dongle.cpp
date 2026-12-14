@@ -424,7 +424,7 @@ void DoormanDongle::Close() {
 void DoormanDongle::Send(uint8_t cmd, const uint8_t* args, size_t n) {
   if (!dev_) return;
   // Every program on the dongle sees every reply, matched by [cmd][seq]: the driver numbers its
-  // commands 1..127, the tools (dongle manager, installer, scripts) 128..255, so a reply to one
+  // commands 1..127, scripts 128..191, the dongle manager and installer 192..255, so a reply to one
   // is never taken for the other's (the manager's slots 6-7 read as the driver's 0-5 dropped them all).
   seq_ = uint8_t(seq_ % 127 + 1);
   std::array<uint8_t, 65> buf{0, cmd, seq_};

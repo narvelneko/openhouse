@@ -365,6 +365,8 @@ class Dongle {
   void* dev0_ = nullptr;                   // hid_device*: devs_[0]
   void* devs_[kInterfaces] = {};
   uint8_t seq_ = 0;
+  int writeFails_ = 0;                     // writes failed in a row
+  static constexpr int kWriteFailsGone = 3;
   std::thread thread_;
   std::atomic<bool> stop_{false}, alive_{true};
 
@@ -396,8 +398,14 @@ class Dongle {
   std::atomic<bool> autoIdentify_{false};
   std::array<int, kSlots> configTried_{};  // config reads made for a name
   std::array<double, kSlots> configNext_{};
-  // a feature read waiting for the device's 'P' answer
+  static constexpr int kConfigTries = 3;
+  static constexpr double kConfigSettleSecs = 2.0;   // after a join, before a config read
+  static constexpr double kIdentifySecs = 6.0;       // a whole config read
+  static constexpr int kIdentifyMisses = 3;          // reads unanswered in a row: it gives up
+  // a feature read waiting for the device's answer ('P', or tagged 0xC4 with waitTag_)
   int waitSlot_ = -1;
+  bool waitTagged_ = false;
+  uint8_t waitTag_ = 0, nextTag_ = 0;
   std::vector<uint8_t> waitReply_;
   bool waitDone_ = false;
   // an air updater reply being waited for (AirRequest): slot, its op letter, and a check of it

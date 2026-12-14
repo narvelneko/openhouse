@@ -79,7 +79,7 @@ class Dongle:
         for h in self.hs: h.close()
 
     def cmd(self, c, args=b"", timeout=1000):
-        self._seq = 0x80 | ((self._seq + 1) & 0x7F)   # 128..255: the driver uses 1..127 and sees our replies
+        self._seq = 0x80 | ((self._seq + 1) & 0x3F)   # 128..191: the driver uses 1..127, the dongle manager and installer 192..255
         seq = self._seq
         self.h.write(bytes([0, c, seq]) + bytes(args) + bytes(62 - len(args)))
         t0 = time.time()

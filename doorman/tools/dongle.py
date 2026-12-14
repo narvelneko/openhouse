@@ -47,7 +47,7 @@ def open_dev(want=None, prefix="Doorman "):
 _seq = 0
 def cmd(h, c, args=b"", timeout=1000):
     global _seq
-    _seq = 0x80 | ((_seq + 1) & 0x7F)   # 128..255: the driver uses 1..127 and sees our replies
+    _seq = 0x80 | ((_seq + 1) & 0x3F)   # 128..191: the driver uses 1..127, the dongle manager and installer 192..255
     h.write(bytes([0, c, _seq]) + bytes(args) + bytes(64 - 2 - len(args)))
     t = time.time()
     while time.time() - t < timeout / 1000:

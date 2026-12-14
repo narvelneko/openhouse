@@ -191,7 +191,7 @@ class DoormanDongle {
   bool Ok() const { return dev0_ != nullptr; }
 
   bool Command(uint8_t cmd, const uint8_t* args, size_t n, uint8_t* reply = nullptr, int timeoutMs = 500) {
-    seq_ = uint8_t(0x80 | (seq_ + 1));   // 128..255: the driver uses 1..127 (it sees our replies too)
+    seq_ = uint8_t(0xC0 | ((seq_ + 1) & 0x3F));   // 192..255: the driver uses 1..127, scripts 128..191 (all see our replies)
     const uint8_t seq = seq_;
     uint8_t out[65] = {0, cmd, seq};
     std::memcpy(out + 3, args, std::min<size_t>(n, 62));

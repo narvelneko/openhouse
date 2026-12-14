@@ -25,6 +25,7 @@ constexpr uint8_t kInfo = 0x01, kBootloader = 0x10, kReset = 0x12, kClearCrash =
                   kScan = 0x22, kStats = 0x23, kPair = 0x24, kSlotsCmd = 0x25, kForget = 0x26, kChannels = 0x27,
                   kCodec = 0x28, kLive = 0x29, kIdent = 0x2A, kTiming = 0x2D, kHopTuning = 0x30, kSetName = 0x34,
                   kGetName = 0x35, kListEntry = 0x46, kForgetEntry = 0x48, kNameEntry = 0x49, kHome = 0x36, kRepeaters = 0x3C, kSatStatus = 0x3D, kRelayStats = 0x3E, kRole = 0x3F;
+constexpr uint8_t kTaggedGet = 0xC5, kTaggedReply = 0xC4;   // radio frames (doorman_link.h DML_TAGGED_*)
 constexpr size_t kNameMax = 59;  // what the dongle keeps (link.c DML_NAME_MAX): 43 from 0x003B (its pairing list)
 size_t NameMax(int firmware) { return firmware >= 0x003B ? 43 : kNameMax; }
 constexpr uint8_t kKeep = 0xFF;   // 0x2D, 0x3F: read, change nothing
@@ -146,11 +147,19 @@ void Dongle::Close() {
 // One command and its reply; stream reports read meanwhile are handled as they come.
 bool Dongle::Command(uint8_t cmd, const uint8_t* args, size_t n, Reply* reply, int timeoutMs) {
   if (!dev0_) return false;
-  seq_ = uint8_t(0x80 | (seq_ + 1));   // 128..255: the driver uses 1..127 (it sees our replies too)
+  // 192..255: the driver uses 1..127 and scripts 128..191 (every program sees every reply)
+  seq_ = uint8_t(0xC0 | ((seq_ + 1) & 0x3F));
   const uint8_t seq = seq_;
   uint8_t out[65] = {0, cmd, seq};
   std::memcpy(out + 3, args, std::min<size_t>(n, 62));
-  if (hid_write(H(dev0_), out, sizeof out) < 0) { alive_ = false; return false; }
+  // On Windows a write the dongle doesn't take within 1 s fails like an unplug (hidapi's write timeout).
+  // One slow write isn't one: the dongle is let go after a few in a row (an unplugged one fails them at once,
+  // and its reads fail too).
+  if (hid_write(H(dev0_), out, sizeof out) < 0) {
+    if (++writeFails_ >= kWriteFailsGone) alive_ = false;
+    return false;
+  }
+  writeFails_ = 0;
   const double until = Now() + timeoutMs / 1000.0;
   uint8_t r[64];
   while (Now() < until && !stop_) {
@@ -233,8 +242,14 @@ void Dongle::OnFrame(int slot, const uint8_t* f, int n) {
     case 'p': c.imu++; break;
     case 'q': case 's': c.light++; break;
     case 'Q': case 'n': case 'V': c.input++; break;
-    case 'P':
-      if (slot == waitSlot_ && !waitDone_) { waitReply_.assign(f + 1, f + n); waitDone_ = true; }
+    case 'P':   // untagged: only for a radio too old for tags (any program's answer looks the same)
+      if (slot == waitSlot_ && !waitDone_ && !waitTagged_) { waitReply_.assign(f + 1, f + n); waitDone_ = true; }
+      break;
+    case kTaggedReply:   // [0xC4][tag][answer]: only ours, and not a late one
+      if (n >= 2 && slot == waitSlot_ && !waitDone_ && waitTagged_ && f[1] == waitTag_) {
+        waitReply_.assign(f + 2, f + n);
+        waitDone_ = true;
+      }
       break;
     case 0xF0: {   // the radio's own updater
       if (n < 3) break;
@@ -250,12 +265,22 @@ void Dongle::OnFrame(int slot, const uint8_t* f, int n) {
   }
 }
 
-// A feature report read through the radio: [P][id] down, the device answers [P][data].
+// A feature report read through the radio. Tagged ([0xC5][tag][id] down, [0xC4][tag][data] up) when the radio
+// is new enough, as the driver does: a plain [P][id] answer carries no id, so a script's or a late answer
+// was taken for this one, and the config read failed and started over.
 bool Dongle::FeatureRead(int slot, uint8_t* data, size_t size) {
-  const uint8_t args[4] = {uint8_t(slot), 2, 'P', data[0]};
+  uint32_t radio;
+  { std::lock_guard lock(mutex_); radio = state_.slots[size_t(slot)].radio; }
+  waitTagged_ = radio && !lh::radio::Incompatible(radio);
+  waitTag_ = ++nextTag_;
+  const uint8_t plain[4] = {uint8_t(slot), 2, 'P', data[0]};
+  const uint8_t tagged[5] = {uint8_t(slot), 3, kTaggedGet, waitTag_, data[0]};
   waitSlot_ = slot;
   waitDone_ = false;
-  if (!Command(kDown, args, sizeof args, nullptr)) { waitSlot_ = -1; return false; }
+  if (!(waitTagged_ ? Command(kDown, tagged, sizeof tagged, nullptr) : Command(kDown, plain, sizeof plain, nullptr))) {
+    waitSlot_ = -1;
+    return false;
+  }
   const double until = Now() + 0.5;
   while (!waitDone_ && Now() < until && alive_ && !stop_) ReadPending(5);
   waitSlot_ = -1;
@@ -295,7 +320,13 @@ void Dongle::Poll(double now) {
         s.key = (e[0] >> 2) & 7;
         // Turned on again: it's asked who it is again. Its tries may have run out while it was on before
         // (the driver running, a weak link), and the slot stayed unnamed until the dongle was replugged.
-        if (s.active && !wasActive && s.id.serial.empty()) { identTried_[i] = 0; configTried_[i] = 0; configNext_[i] = 0; }
+        // The slow config read gets one more try, not three, and not before the link has settled or its
+        // back-off is over: a device that keeps rejoining started a read on every join.
+        if (s.active && !wasActive && s.id.serial.empty()) {
+          identTried_[i] = 0;
+          configTried_[i] = std::min(configTried_[i], kConfigTries - 1);
+          configNext_[i] = std::max(configNext_[i], now + kConfigSettleSecs);
+        }
         if (!s.active) { s.radio = 0; radioTries_[size_t(i)] = 0; }   // asked again when it's back
         s.rssiMin = -int(e[4]);  // min/max are magnitudes: the strongest is the smallest
         s.rssiMax = -int(e[3]);
@@ -541,12 +572,12 @@ void Dongle::Poll(double now) {
       {
         std::lock_guard lock(mutex_);
         const auto& s = state_.slots[i];
-        read = autoIdentify_ && s.active && s.id.serial.empty() && identTried_[i] >= 1 && configTried_[i] < 3 &&
+        read = autoIdentify_ && s.active && s.id.serial.empty() && identTried_[i] >= 1 && configTried_[i] < kConfigTries &&
                now >= configNext_[i];
       }
       if (read) {
         configTried_[i]++;
-        configNext_[i] = now + 10;
+        configNext_[i] = now + 10.0 * configTried_[i];   // 10, 20, 30 s apart
         Identify(i, nullptr);
       }
     }
@@ -1089,8 +1120,15 @@ void Dongle::PowerOff(int slot, Done done) {
 void Dongle::Identify(int slot, Done done) {
   Queue([=, this] {
     std::string json, error;
+    // This runs on the worker thread, which every poll and click waits behind: bounded, so a device that
+    // left or can't answer holds it up ~1.5 s, not the ~10 s of ReadDeviceConfig's 20 tries of 0.5 s each.
+    const double until = Now() + kIdentifySecs;
+    int misses = 0;
     const auto read = [&](uint8_t* data, size_t size) -> int {
-      return FeatureRead(slot, data, size) ? int(size) : -1;
+      if (misses >= kIdentifyMisses || Now() > until || stop_ || !alive_) return -1;
+      if (FeatureRead(slot, data, size)) { misses = 0; return int(size); }
+      ++misses;
+      return -1;
     };
     const bool ok = lh::usb::ReadDeviceConfig(read, &json, &error);
     if (!ok) { if (done) done(false, "no config from the device (" + error + ")"); return; }
