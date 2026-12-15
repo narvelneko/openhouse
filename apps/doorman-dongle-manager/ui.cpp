@@ -763,6 +763,13 @@ void Ui::PairBar(const std::shared_ptr<Dongle>& dongle, const DongleState& d, in
 
 // ---- pages ----
 
+// A used slot's state in a word. A joined device that hasn't answered lately isn't "Connected".
+static const char* SlotWord(const SlotState& s, bool linkOn) {
+  if (!s.active) return TR("Off");
+  if (s.Answering()) return TR("Connected");
+  return linkOn ? TR("Not answering") : TR("Paused");
+}
+
 void Ui::Overview(const DongleState& d) {
   Title(TR("Overview"), lh::ui::Icon::Overview);
   PairBar(Current(), d);
@@ -810,6 +817,10 @@ void Ui::Overview(const DongleState& d) {
     ImGui::TextColored(kWarn, TR("Link full: move some devices to a second dongle"));
   }
 
+  if (!d.linkOn) {
+    ImGui::Spacing();
+    ImGui::TextColored(kWarn, "%s", TR("The dongle's radio is paused: devices aren't being asked for data"));
+  }
   ImGui::Spacing();
   ImGui::SeparatorText(TR("Slots"));
   if (ImGui::BeginTable("slots", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
@@ -833,17 +844,22 @@ void Ui::Overview(const DongleState& d) {
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
       if (!s.used) ImGui::TextDisabled("-");
-      else { Dot(s.active ? kGood : kOff, 5, true); ImGui::TextColored(s.active ? kGood : kOff, s.active ? TR("Connected") : TR("Off")); }
+      else {
+        const ImVec4 c = s.Answering() ? kGood : s.active ? kWarn : kOff;
+        Dot(c, 5, true);
+        ImGui::TextColored(c, "%s", SlotWord(s, d.linkOn));
+      }
+      const bool live = s.Answering();
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
-      if (s.active) { SignalBars(s.rssiDongle); ImGui::SameLine(); ImGui::TextColored(RssiColor(s.rssiDongle), TR("%d dBm"), s.rssiDongle); }
+      if (live) { SignalBars(s.rssiDongle); ImGui::SameLine(); ImGui::TextColored(RssiColor(s.rssiDongle), TR("%d dBm"), s.rssiDongle); }
       else ImGui::TextDisabled("-");
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
-      if (s.active && s.lossPercent >= 0) ImGui::TextColored(LossColor(s.lossPercent), "%.1f %%", s.lossPercent); else ImGui::TextDisabled("-");
+      if (live && s.lossPercent >= 0) ImGui::TextColored(LossColor(s.lossPercent), "%.1f %%", s.lossPercent); else ImGui::TextDisabled("-");
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
-      if (s.active) ImGui::Text(TR("%.1f kB/s"), s.kBytesPerSec); else ImGui::TextDisabled("-");
+      if (live) ImGui::Text(TR("%.1f kB/s"), s.kBytesPerSec); else ImGui::TextDisabled("-");
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
       KeyCell(s);
@@ -871,7 +887,7 @@ void Ui::Overview(const DongleState& d) {
 
 void Ui::SlotCard(const std::shared_ptr<Dongle>& dongle, const DongleState& d, int i, float width, int radio) {
   const auto& s = d.slots[i];
-  const ImVec4 edge = !s.used ? kOff : s.active ? kGood : kWarn;
+  const ImVec4 edge = !s.used ? kOff : s.Answering() ? kGood : kWarn;
   ImGui::PushID(i);
   ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(edge.x, edge.y, edge.z, s.used ? 0.7f : 0.25f));
   // header (title font) + separator + four lines + the buttons
@@ -898,7 +914,7 @@ void Ui::SlotCard(const std::shared_ptr<Dongle>& dongle, const DongleState& d, i
     ImGui::TextDisabled("%s", lh::i18n::Fmt(TR("Radio %d"), radio).c_str());
   }
   ImGui::SameLine();
-  const char* stateWord = !s.used ? TR("Empty") : s.active ? TR("Connected") : TR("Off");
+  const char* stateWord = !s.used ? TR("Empty") : SlotWord(s, d.linkOn);
   ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - std::max(ImGui::GetFontSize() * 7,
                                                                                                ImGui::CalcTextSize(stateWord).x + ImGui::GetFontSize() * 1.5f)));
   Dot(edge);
@@ -928,7 +944,7 @@ void Ui::SlotCard(const std::shared_ptr<Dongle>& dongle, const DongleState& d, i
       ImGui::TextDisabled("(%s)", source);
     }
   }
-  if (s.active) {
+  if (s.Answering()) {
     SignalBars(s.rssiDongle);
     ImGui::SameLine();
     ImGui::TextColored(RssiColor(s.rssiDongle), TR("%d dBm %s"), s.rssiDongle, SignalWord(s.rssiDongle));
@@ -939,7 +955,9 @@ void Ui::SlotCard(const std::shared_ptr<Dongle>& dongle, const DongleState& d, i
     ImGui::Text(TR("%.1f kB/s   IMU %.0f Hz   light %.0f/s"), s.kBytesPerSec, s.imuHz, s.lightPerSec);
     KeyLine(s.key);
   } else {
-    ImGui::TextDisabled(TR("Turned off or out of range"));
+    ImGui::TextDisabled("%s", !s.active ? TR("Turned off or out of range")
+                              : d.linkOn ? lh::i18n::Fmt(TR("No answer for %d s"), int(s.msSinceResponse / 1000)).c_str()
+                                         : TR("The dongle's radio is paused"));
     ImGui::TextDisabled(" ");
     ImGui::TextDisabled(" ");
   }

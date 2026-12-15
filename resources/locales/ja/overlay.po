@@ -838,10 +838,6 @@ msgstr "%s 用"
 msgid "Looking for a dongle"
 msgstr "ドングルを検索中"
 
-#: apps/openhouse-overlay/ui.cpp:1286
-msgid "Not answering"
-msgstr "応答なし"
-
 #: apps/openhouse-overlay/ui.cpp:1287
 msgid "Weak signal, move it closer"
 msgstr "信号が弱いため、近づけてください"

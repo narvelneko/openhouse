@@ -303,6 +303,17 @@ void Dongle::Ident(int slot) {
   }
 }
 
+// The header's totals, from the slot rows. Call with mutex_ held.
+void Dongle::TotalsLocked() {
+  state_.joined = state_.paired = 0;
+  state_.kBytesPerSec = 0;
+  for (const auto& s : state_.slots) {
+    state_.paired += s.used;
+    state_.joined += s.Answering();
+    if (s.Answering()) state_.kBytesPerSec += s.kBytesPerSec;
+  }
+}
+
 void Dongle::Poll(double now) {
   Reply r;
   if (now >= nextLive_) {
@@ -347,6 +358,7 @@ void Dongle::Poll(double now) {
         s.msSinceResponse = Rd32(e + 6);
         state_.currentChannel = e[5];
       }
+      TotalsLocked();   // with the rows: the slow block below can take seconds while links are off
     }
   }
   PollPairedList(now);
@@ -581,15 +593,8 @@ void Dongle::Poll(double now) {
         Identify(i, nullptr);
       }
     }
-    // totals for the header
     std::lock_guard lock(mutex_);
-    state_.joined = state_.paired = 0;
-    state_.kBytesPerSec = 0;
-    for (const auto& s : state_.slots) {
-      state_.paired += s.used;
-      state_.joined += s.active;
-      if (s.active) state_.kBytesPerSec += s.kBytesPerSec;
-    }
+    TotalsLocked();
   }
   PollTiming(now);
   PollRepeater(now);

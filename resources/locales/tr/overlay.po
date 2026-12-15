@@ -837,10 +837,6 @@ msgstr "%s için"
 msgid "Looking for a dongle"
 msgstr "Dongle arıyor"
 
-#: apps/openhouse-overlay/ui.cpp:1286
-msgid "Not answering"
-msgstr "Cevap vermiyor"
-
 #: apps/openhouse-overlay/ui.cpp:1287
 msgid "Weak signal, move it closer"
 msgstr "Sinyal zayıf, biraz yaklaştır"

@@ -835,10 +835,6 @@ msgstr ""
 msgid "Looking for a dongle"
 msgstr ""
 
-#: apps/openhouse-overlay/ui.cpp:1286
-msgid "Not answering"
-msgstr ""
-
 #: apps/openhouse-overlay/ui.cpp:1287
 msgid "Weak signal, move it closer"
 msgstr ""

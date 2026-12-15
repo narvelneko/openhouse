@@ -91,6 +91,10 @@ struct SlotState {
   int rssiDongle = 0, rssiDevice = 0;  // dBm, last
   int rssiMin = 0, rssiMax = 0;        // dBm, over the last poll
   uint32_t msSinceResponse = 0;
+  // Joined and heard from lately. The dongle keeps a device joined while its radio is paused (link off), and
+  // for a while after the device goes quiet: shown as connected, its numbers looked frozen.
+  static constexpr uint32_t kQuietMs = 1500;
+  bool Answering() const { return active && msSinceResponse < kQuietMs; }
   // Its link key with this dongle (firmware with link keys): 0 not said (older radio), 1 none, 2 exchanging,
   // 3 ok, 4 another dongle's (pair it again), 5 checking
   int key = 0;
@@ -347,6 +351,7 @@ class Dongle {
   void OnReport(const uint8_t* r, int n);
   void OnFrame(int slot, const uint8_t* f, int n);
   void Poll(double now);
+  void TotalsLocked();   // mutex_ held
   void PollDiag(double now);
   void FinishDiag(double now);
   void PollStats(int slot, double now);
