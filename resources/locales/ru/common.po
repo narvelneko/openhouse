@@ -5,61 +5,61 @@ msgstr ""
 "X-Language-Name: Русский\n"
 "Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);\n"
 
-#: apps/doorman-dongle-manager/dongle.cpp:1036
-#: apps/doorman-dongle-manager/dongle.cpp:1048
-#: apps/doorman-dongle-manager/dongle.cpp:1083
-#: apps/doorman-dongle-manager/dongle.cpp:1107
+#: apps/doorman-dongle-manager/dongle.cpp:1128
+#: apps/doorman-dongle-manager/dongle.cpp:1140
+#: apps/doorman-dongle-manager/dongle.cpp:1175
+#: apps/doorman-dongle-manager/dongle.cpp:1199
 msgid "the dongle didn't answer"
 msgstr "донгл не ответил"
 
-#: apps/doorman-dongle-manager/dongle.cpp:1432
-#: apps/openhouse-installer/radio.cpp:927
+#: apps/doorman-dongle-manager/dongle.cpp:1556
+#: apps/openhouse-installer/radio.cpp:943
 msgid "the dongle didn't start the update"
 msgstr "донгл не начал обновление"
 
-#: apps/doorman-dongle-manager/dongle.cpp:1439
-#: apps/openhouse-installer/radio.cpp:934
+#: apps/doorman-dongle-manager/dongle.cpp:1563
+#: apps/openhouse-installer/radio.cpp:950
 msgid "the new firmware didn't check out"
 msgstr "новая прошивка не прошла проверку"
 
 #: apps/doorman-dongle-manager/ui.cpp:150
 #: apps/openhouse-overlay/ui.cpp:172
-#: apps/openhouse-overlay/ui.cpp:1210
+#: apps/openhouse-overlay/ui.cpp:1213
 msgid "Yes"
 msgstr "Да"
 
 #: apps/doorman-dongle-manager/ui.cpp:164
-#: apps/doorman-dongle-manager/ui.cpp:820
-#: apps/openhouse-installer/ui.cpp:1588
-#: apps/openhouse-installer/ui.cpp:2608
+#: apps/doorman-dongle-manager/ui.cpp:860
+#: apps/openhouse-installer/ui.cpp:1590
+#: apps/openhouse-installer/ui.cpp:2610
 msgid "Cancel"
 msgstr "Отмена"
 
-#: apps/doorman-dongle-manager/ui.cpp:375
-#: apps/doorman-dongle-manager/ui.cpp:549
-#: apps/doorman-dongle-manager/ui.cpp:905
-#: apps/doorman-dongle-manager/ui.cpp:974
+#: apps/doorman-dongle-manager/ui.cpp:413
+#: apps/doorman-dongle-manager/ui.cpp:589
+#: apps/doorman-dongle-manager/ui.cpp:949
+#: apps/doorman-dongle-manager/ui.cpp:1035
 msgid "Empty"
 msgstr "Пусто"
 
-#: apps/doorman-dongle-manager/ui.cpp:449
+#: apps/doorman-dongle-manager/ui.cpp:487
 #: apps/openhouse-installer/ui.cpp:813
-#: apps/openhouse-installer/ui.cpp:2339
-#: apps/openhouse-installer/ui.cpp:4071
+#: apps/openhouse-installer/ui.cpp:2341
+#: apps/openhouse-installer/ui.cpp:4090
 msgid "Doorman Dongle"
 msgstr "Донгл Doorman"
 
-#: apps/doorman-dongle-manager/ui.cpp:579
-#: apps/doorman-dongle-manager/ui.cpp:586
-#: apps/doorman-dongle-manager/ui.cpp:607
-#: apps/doorman-dongle-manager/ui.cpp:766
+#: apps/doorman-dongle-manager/ui.cpp:619
+#: apps/doorman-dongle-manager/ui.cpp:626
+#: apps/doorman-dongle-manager/ui.cpp:647
+#: apps/doorman-dongle-manager/ui.cpp:806
 #, c-format
 msgid "Radio %d"
 msgstr "Радиомодуль %d"
 
-#: apps/doorman-dongle-manager/ui.cpp:584
-#: apps/doorman-dongle-manager/ui.cpp:603
-#: apps/openhouse-installer/ui.cpp:3820
+#: apps/doorman-dongle-manager/ui.cpp:624
+#: apps/doorman-dongle-manager/ui.cpp:643
+#: apps/openhouse-installer/ui.cpp:3839
 #: apps/openhouse-updater/ui.cpp:700
 #, c-format
 msgid "%d radio"
@@ -67,234 +67,239 @@ msgid_plural "%d radios"
 msgstr[0] "%d радиомодуль"
 msgstr[1] "%d радиомодуля"
 
-#: apps/doorman-dongle-manager/ui.cpp:627
-#: apps/doorman-dongle-manager/ui.cpp:840
-#: apps/openhouse-overlay/ui.cpp:365
-#: apps/openhouse-overlay/ui.cpp:623
+#: apps/doorman-dongle-manager/ui.cpp:667
+#: apps/doorman-dongle-manager/ui.cpp:880
+#: apps/openhouse-overlay/ui.cpp:368
+#: apps/openhouse-overlay/ui.cpp:626
 msgid "Overview"
 msgstr "Обзор"
 
-#: apps/doorman-dongle-manager/ui.cpp:629
-#: apps/doorman-dongle-manager/ui.cpp:1139
-#: apps/doorman-dongle-manager/ui.cpp:1318
-#: apps/doorman-dongle-manager/ui.cpp:1318
+#: apps/doorman-dongle-manager/ui.cpp:669
+#: apps/doorman-dongle-manager/ui.cpp:1216
+#: apps/doorman-dongle-manager/ui.cpp:1395
+#: apps/doorman-dongle-manager/ui.cpp:1395
 msgid "Radio"
 msgstr "Радиосвязь"
 
-#: apps/doorman-dongle-manager/ui.cpp:630
-#: apps/doorman-dongle-manager/ui.cpp:2996
-#: apps/openhouse-overlay/ui.cpp:1456
+#: apps/doorman-dongle-manager/ui.cpp:670
+#: apps/doorman-dongle-manager/ui.cpp:3133
+#: apps/openhouse-overlay/ui.cpp:1459
 msgid "Repeater"
 msgstr "Ретранслятор"
 
-#: apps/doorman-dongle-manager/ui.cpp:632
-#: apps/doorman-dongle-manager/ui.cpp:4465
-#: apps/openhouse-overlay/ui.cpp:369
-#: apps/openhouse-overlay/ui.cpp:1846
+#: apps/doorman-dongle-manager/ui.cpp:672
+#: apps/doorman-dongle-manager/ui.cpp:4602
+#: apps/openhouse-overlay/ui.cpp:372
+#: apps/openhouse-overlay/ui.cpp:1849
 msgid "About"
 msgstr "О программе"
 
-#: apps/doorman-dongle-manager/ui.cpp:702
-#: apps/openhouse-overlay/ui.cpp:599
+#: apps/doorman-dongle-manager/ui.cpp:742
+#: apps/openhouse-overlay/ui.cpp:602
 msgid "Open openhouse installer"
 msgstr "Открыть установщик openhouse"
 
-#: apps/doorman-dongle-manager/ui.cpp:889
-#: apps/doorman-dongle-manager/ui.cpp:1135
-#: apps/doorman-dongle-manager/ui.cpp:1476
-#: apps/openhouse-installer/ui.cpp:4013
+#: apps/doorman-dongle-manager/ui.cpp:929
+#: apps/doorman-dongle-manager/ui.cpp:1212
+#: apps/doorman-dongle-manager/ui.cpp:1553
+#: apps/openhouse-installer/ui.cpp:4032
 msgid "Slot"
 msgstr "Слот"
 
-#: apps/doorman-dongle-manager/ui.cpp:890
-#: apps/doorman-dongle-manager/ui.cpp:1130
-#: apps/doorman-dongle-manager/ui.cpp:1317
-#: apps/doorman-dongle-manager/ui.cpp:1478
+#: apps/doorman-dongle-manager/ui.cpp:930
+#: apps/doorman-dongle-manager/ui.cpp:1207
+#: apps/doorman-dongle-manager/ui.cpp:1394
+#: apps/doorman-dongle-manager/ui.cpp:1555
 msgid "Device"
 msgstr "Устройство"
 
-#: apps/doorman-dongle-manager/ui.cpp:891
-#: apps/doorman-dongle-manager/ui.cpp:1319
-#: apps/openhouse-overlay/ui.cpp:702
-#: apps/openhouse-overlay/ui.cpp:1458
+#: apps/doorman-dongle-manager/ui.cpp:931
+#: apps/doorman-dongle-manager/ui.cpp:1396
+#: apps/openhouse-overlay/ui.cpp:705
+#: apps/openhouse-overlay/ui.cpp:1461
 msgid "Status"
 msgstr "Статус"
 
-#: apps/doorman-dongle-manager/ui.cpp:892
-#: apps/doorman-dongle-manager/ui.cpp:1320
-#: apps/openhouse-overlay/ui.cpp:1459
-#: apps/openhouse-overlay/ui.cpp:1527
+#: apps/doorman-dongle-manager/ui.cpp:932
+#: apps/doorman-dongle-manager/ui.cpp:1397
+#: apps/openhouse-overlay/ui.cpp:1462
+#: apps/openhouse-overlay/ui.cpp:1530
 msgid "Signal"
 msgstr "Сигнал"
 
-#: apps/doorman-dongle-manager/ui.cpp:893
-#: apps/doorman-dongle-manager/ui.cpp:1321
-#: apps/doorman-dongle-manager/ui.cpp:1479
-#: apps/doorman-dongle-manager/ui.cpp:2967
+#: apps/doorman-dongle-manager/ui.cpp:937
+#: apps/doorman-dongle-manager/ui.cpp:1398
+#: apps/doorman-dongle-manager/ui.cpp:1556
+#: apps/doorman-dongle-manager/ui.cpp:3104
 msgid "Loss"
 msgstr "Потери"
 
-#: apps/doorman-dongle-manager/ui.cpp:909
-#: apps/doorman-dongle-manager/ui.cpp:974
-#: apps/doorman-dongle-manager/ui.cpp:1166
-#: apps/doorman-dongle-manager/ui.cpp:1319
+#: apps/doorman-dongle-manager/ui.cpp:953
+#: apps/doorman-dongle-manager/ui.cpp:1035
+#: apps/doorman-dongle-manager/ui.cpp:1243
+#: apps/doorman-dongle-manager/ui.cpp:1396
 msgid "Connected"
 msgstr "Подключено"
 
-#: apps/doorman-dongle-manager/ui.cpp:909
-#: apps/doorman-dongle-manager/ui.cpp:974
-#: apps/doorman-dongle-manager/ui.cpp:1167
-#: apps/doorman-dongle-manager/ui.cpp:1340
+#: apps/doorman-dongle-manager/ui.cpp:953
+#: apps/doorman-dongle-manager/ui.cpp:1035
+#: apps/doorman-dongle-manager/ui.cpp:1244
+#: apps/doorman-dongle-manager/ui.cpp:1417
 msgid "Off"
 msgstr "Выключено"
 
-#: apps/doorman-dongle-manager/ui.cpp:967
-#: apps/doorman-dongle-manager/ui.cpp:3672
-#: apps/openhouse-installer/ui.cpp:4011
-#: apps/openhouse-installer/ui.cpp:4035
+#: apps/doorman-dongle-manager/ui.cpp:1028
+#: apps/doorman-dongle-manager/ui.cpp:3809
+#: apps/openhouse-installer/ui.cpp:4030
+#: apps/openhouse-installer/ui.cpp:4054
 #, c-format
 msgid "Slot %d"
 msgstr "Слот %d"
 
-#: apps/doorman-dongle-manager/ui.cpp:981
-#: apps/doorman-dongle-manager/ui.cpp:1204
-#: apps/doorman-dongle-manager/ui.cpp:1314
-#: apps/doorman-dongle-manager/ui.cpp:1515
+#: apps/doorman-dongle-manager/ui.cpp:1042
+#: apps/doorman-dongle-manager/ui.cpp:1281
+#: apps/doorman-dongle-manager/ui.cpp:1391
+#: apps/doorman-dongle-manager/ui.cpp:1609
 msgid "Nothing paired"
 msgstr "Нет сопряжённых устройств"
 
-#: apps/doorman-dongle-manager/ui.cpp:1040
-#: apps/doorman-dongle-manager/ui.cpp:1180
-#: apps/openhouse-installer/ui.cpp:3066
-#: apps/openhouse-overlay/ui.cpp:823
+#: apps/doorman-dongle-manager/ui.cpp:1117
+#: apps/doorman-dongle-manager/ui.cpp:1257
+#: apps/openhouse-installer/ui.cpp:3068
+#: apps/openhouse-overlay/ui.cpp:826
 msgid "Name"
 msgstr "Имя"
 
-#: apps/doorman-dongle-manager/ui.cpp:1118
-#: apps/doorman-dongle-manager/ui.cpp:1388
-#: apps/openhouse-installer/ui.cpp:2260
+#: apps/doorman-dongle-manager/ui.cpp:1195
+#: apps/doorman-dongle-manager/ui.cpp:1465
+#: apps/openhouse-installer/ui.cpp:2262
 msgid "Reading..."
 msgstr "Чтение…"
 
-#: apps/doorman-dongle-manager/ui.cpp:1137
-#: apps/openhouse-installer/ui.cpp:4015
-#: apps/openhouse-overlay/ui.cpp:658
-#: apps/openhouse-overlay/ui.cpp:786
+#: apps/doorman-dongle-manager/ui.cpp:1214
+#: apps/openhouse-installer/ui.cpp:4034
+#: apps/openhouse-overlay/ui.cpp:661
+#: apps/openhouse-overlay/ui.cpp:789
 msgid "State"
 msgstr "Состояние"
 
-#: apps/doorman-dongle-manager/ui.cpp:1242
-#: apps/openhouse-installer/ui.cpp:2375
-#: apps/openhouse-installer/ui.cpp:2415
-#: apps/openhouse-installer/ui.cpp:3819
+#: apps/doorman-dongle-manager/ui.cpp:1319
+#: apps/openhouse-installer/ui.cpp:2377
+#: apps/openhouse-installer/ui.cpp:2417
+#: apps/openhouse-installer/ui.cpp:3838
 msgid "NekoVR Receiver"
 msgstr "NekoVR Receiver"
 
-#: apps/doorman-dongle-manager/ui.cpp:1285
+#: apps/doorman-dongle-manager/ui.cpp:1362
 #: apps/openhouse-updater/ui.cpp:820
 msgid "Radios"
 msgstr "Радиомодули"
 
-#: apps/doorman-dongle-manager/ui.cpp:1313
-#: apps/openhouse-overlay/ui.cpp:365
-#: apps/openhouse-overlay/ui.cpp:649
-#: apps/openhouse-overlay/ui.cpp:758
+#: apps/doorman-dongle-manager/ui.cpp:1390
+#: apps/openhouse-overlay/ui.cpp:368
+#: apps/openhouse-overlay/ui.cpp:652
+#: apps/openhouse-overlay/ui.cpp:761
 msgid "Devices"
 msgstr "Устройства"
 
-#: apps/doorman-dongle-manager/ui.cpp:1419
-#: apps/doorman-dongle-manager/ui.cpp:2698
-#: apps/doorman-dongle-manager/ui.cpp:2701
-#: apps/doorman-dongle-manager/ui.cpp:4319
+#: apps/doorman-dongle-manager/ui.cpp:1496
+#: apps/doorman-dongle-manager/ui.cpp:2835
+#: apps/doorman-dongle-manager/ui.cpp:2838
+#: apps/doorman-dongle-manager/ui.cpp:4456
 msgid "Update"
 msgstr "Обновить"
 
-#: apps/doorman-dongle-manager/ui.cpp:1426
-#: apps/doorman-dongle-manager/ui.cpp:4334
-#: apps/doorman-dongle-manager/ui.cpp:4347
+#: apps/doorman-dongle-manager/ui.cpp:1503
+#: apps/doorman-dongle-manager/ui.cpp:4471
+#: apps/doorman-dongle-manager/ui.cpp:4484
 #: apps/openhouse-updater/ui.cpp:789
 msgid "Updating..."
 msgstr "Обновление…"
 
-#: apps/doorman-dongle-manager/ui.cpp:1449
-#: apps/openhouse-installer/ui.cpp:3934
-#: apps/openhouse-installer/ui.cpp:3957
-#: apps/openhouse-installer/ui.cpp:3964
+#: apps/doorman-dongle-manager/ui.cpp:1526
+#: apps/openhouse-installer/ui.cpp:3953
+#: apps/openhouse-installer/ui.cpp:3976
+#: apps/openhouse-installer/ui.cpp:3983
 msgid "Updated"
 msgstr "Обновлено"
 
-#: apps/doorman-dongle-manager/ui.cpp:1463
-#: apps/doorman-dongle-manager/ui.cpp:4394
-#: apps/doorman-dongle-manager/ui.cpp:4431
+#: apps/doorman-dongle-manager/ui.cpp:1540
+#: apps/doorman-dongle-manager/ui.cpp:4531
+#: apps/doorman-dongle-manager/ui.cpp:4568
 #: apps/openhouse-updater/ui.cpp:830
 #, c-format
 msgid "Update failed: %s"
 msgstr "Не удалось обновить: %s"
 
-#: apps/doorman-dongle-manager/ui.cpp:1515
-#: apps/openhouse-overlay/ui.cpp:266
-#: apps/openhouse-overlay/ui.cpp:387
-#: apps/openhouse-overlay/ui.cpp:1712
+#: apps/doorman-dongle-manager/ui.cpp:1595
+#: apps/openhouse-overlay/ui.cpp:2467
+msgid "Automatic"
+msgstr ""
+
+#: apps/doorman-dongle-manager/ui.cpp:1609
+#: apps/openhouse-overlay/ui.cpp:269
+#: apps/openhouse-overlay/ui.cpp:390
+#: apps/openhouse-overlay/ui.cpp:1715
 msgid "Not connected"
 msgstr "Нет подключения"
 
-#: apps/doorman-dongle-manager/ui.cpp:2013
-#: apps/doorman-dongle-manager/ui.cpp:2039
-#: apps/openhouse-overlay/ui.cpp:1155
+#: apps/doorman-dongle-manager/ui.cpp:2118
+#: apps/doorman-dongle-manager/ui.cpp:2144
+#: apps/openhouse-overlay/ui.cpp:1158
 msgid "Channel"
 msgstr "Канал"
 
-#: apps/doorman-dongle-manager/ui.cpp:2199
-#: apps/doorman-dongle-manager/ui.cpp:2943
-#: apps/doorman-dongle-manager/ui.cpp:3051
-#: apps/doorman-dongle-manager/ui.cpp:3060
+#: apps/doorman-dongle-manager/ui.cpp:2304
+#: apps/doorman-dongle-manager/ui.cpp:3080
+#: apps/doorman-dongle-manager/ui.cpp:3188
+#: apps/doorman-dongle-manager/ui.cpp:3197
 #, c-format
 msgid "Failed: %s"
 msgstr "Ошибка: %s"
 
-#: apps/doorman-dongle-manager/ui.cpp:3221
-#: apps/doorman-dongle-manager/ui.cpp:3391
-#: apps/doorman-dongle-manager/ui.cpp:3599
-#: apps/doorman-dongle-manager/ui.cpp:3601
+#: apps/doorman-dongle-manager/ui.cpp:3358
+#: apps/doorman-dongle-manager/ui.cpp:3528
+#: apps/doorman-dongle-manager/ui.cpp:3736
+#: apps/doorman-dongle-manager/ui.cpp:3738
 msgid "Wireless"
 msgstr "Беспроводное подключение"
 
-#: apps/doorman-dongle-manager/ui.cpp:3771
-#: apps/openhouse-overlay/ui.cpp:1356
+#: apps/doorman-dongle-manager/ui.cpp:3908
+#: apps/openhouse-overlay/ui.cpp:1359
 msgid "Relaying"
 msgstr "Ретранслирует"
 
-#: apps/doorman-dongle-manager/ui.cpp:3772
-#: apps/openhouse-overlay/ui.cpp:1085
-#: apps/openhouse-overlay/ui.cpp:1086
-#: apps/openhouse-overlay/ui.cpp:1087
+#: apps/doorman-dongle-manager/ui.cpp:3909
+#: apps/openhouse-overlay/ui.cpp:1088
+#: apps/openhouse-overlay/ui.cpp:1089
+#: apps/openhouse-overlay/ui.cpp:1090
 msgid "Standby"
 msgstr "Ожидание"
 
-#: apps/doorman-dongle-manager/ui.cpp:4012
+#: apps/doorman-dongle-manager/ui.cpp:4149
 #: src/common/i18n.hpp:29
 #, c-format
 msgid "Mode %d pinned"
 msgstr "Режим %d закреплён"
 
-#: apps/doorman-dongle-manager/ui.cpp:4042
-#: apps/openhouse-overlay/ui.cpp:281
-#: apps/openhouse-overlay/ui.cpp:1136
+#: apps/doorman-dongle-manager/ui.cpp:4179
+#: apps/openhouse-overlay/ui.cpp:284
+#: apps/openhouse-overlay/ui.cpp:1139
 #, c-format
 msgid "%s failed: %s"
 msgstr "%s — ошибка: %s"
 
-#: apps/doorman-dongle-manager/ui.cpp:4292
-#: apps/openhouse-installer/ui.cpp:2342
-#: apps/openhouse-installer/ui.cpp:4011
-#: apps/openhouse-installer/ui.cpp:4071
+#: apps/doorman-dongle-manager/ui.cpp:4429
+#: apps/openhouse-installer/ui.cpp:2344
+#: apps/openhouse-installer/ui.cpp:4030
+#: apps/openhouse-installer/ui.cpp:4090
 msgid "Dongle"
 msgstr "Донгл"
 
 #: apps/openhouse-installer/ui.cpp:522
 #: apps/openhouse-installer/ui.cpp:857
 #: apps/openhouse-installer/ui.cpp:1154
-#: apps/openhouse-installer/ui.cpp:2296
+#: apps/openhouse-installer/ui.cpp:2298
 msgid "Done"
 msgstr "Готово"
 
@@ -309,125 +314,132 @@ msgid "the radio didn't come up in its bootloader: unplug the receiver, plug it 
 msgstr "радиомодуль не перешёл в режим загрузчика. Отключите приёмник, подключите его снова и повторите попытку"
 
 #: apps/openhouse-installer/ui.cpp:1075
-#: apps/openhouse-installer/ui.cpp:2890
-#: apps/openhouse-installer/ui.cpp:3205
-#: apps/openhouse-installer/ui.cpp:3357
+#: apps/openhouse-installer/ui.cpp:2892
+#: apps/openhouse-installer/ui.cpp:3207
+#: apps/openhouse-installer/ui.cpp:3359
 msgid "firmware not found in the firmwares folder"
 msgstr "прошивка не найдена в папке firmwares"
 
-#: apps/openhouse-installer/ui.cpp:1865
-#: apps/openhouse-installer/ui.cpp:2487
-#: apps/openhouse-installer/ui.cpp:2520
-#: apps/openhouse-overlay/ui.cpp:2428
+#: apps/openhouse-installer/ui.cpp:1867
+#: apps/openhouse-installer/ui.cpp:2489
+#: apps/openhouse-installer/ui.cpp:2522
+#: apps/openhouse-overlay/ui.cpp:2582
 msgid "Next"
 msgstr "Далее"
 
-#: apps/openhouse-installer/ui.cpp:1888
-#: apps/openhouse-overlay/ui.cpp:2422
+#: apps/openhouse-installer/ui.cpp:1890
+#: apps/openhouse-overlay/ui.cpp:2575
 msgid "Skip"
 msgstr "Пропустить"
 
-#: apps/openhouse-installer/ui.cpp:1933
-#: apps/openhouse-installer/ui.cpp:1993
-#: apps/openhouse-overlay/ui.cpp:1866
+#: apps/openhouse-installer/ui.cpp:1935
+#: apps/openhouse-installer/ui.cpp:1995
+#: apps/openhouse-overlay/ui.cpp:1869
 msgid "Reinstall"
 msgstr "Переустановить"
 
-#: apps/openhouse-installer/ui.cpp:1943
+#: apps/openhouse-installer/ui.cpp:1945
 #: apps/openhouse-overlay/driver_check.cpp:316
-#: apps/openhouse-overlay/ui.cpp:515
-#: apps/openhouse-overlay/ui.cpp:519
+#: apps/openhouse-overlay/ui.cpp:518
+#: apps/openhouse-overlay/ui.cpp:522
 msgid "Uninstall openhouse"
 msgstr "Удалить openhouse"
 
-#: apps/openhouse-installer/ui.cpp:2038
+#: apps/openhouse-installer/ui.cpp:2040
 #: apps/openhouse-overlay/driver_check.cpp:320
-#: apps/openhouse-overlay/ui.cpp:569
+#: apps/openhouse-overlay/ui.cpp:572
 msgid "Uninstall"
 msgstr "Удалить"
 
-#: apps/openhouse-installer/ui.cpp:2262
+#: apps/openhouse-installer/ui.cpp:2264
 #: apps/openhouse-overlay/ui.cpp:74
 msgid "Controller"
 msgstr "Контроллер"
 
-#: apps/openhouse-installer/ui.cpp:2262
+#: apps/openhouse-installer/ui.cpp:2264
 #: apps/openhouse-overlay/ui.cpp:74
 msgid "Tracker"
 msgstr "Трекер"
 
-#: apps/openhouse-installer/ui.cpp:2376
-#: apps/openhouse-installer/ui.cpp:2416
-#: apps/openhouse-overlay/ui.cpp:1273
-#: apps/openhouse-overlay/ui.cpp:1618
+#: apps/openhouse-installer/ui.cpp:2364
+#: apps/openhouse-installer/ui.cpp:2390
+#: apps/openhouse-installer/ui.cpp:2402
+#: apps/openhouse-installer/ui.cpp:3016
+msgid "Recommended"
+msgstr "Рекомендуется"
+
+#: apps/openhouse-installer/ui.cpp:2378
+#: apps/openhouse-installer/ui.cpp:2418
+#: apps/openhouse-overlay/ui.cpp:1276
+#: apps/openhouse-overlay/ui.cpp:1621
 msgid "Tundra Receiver"
 msgstr "Приёмник Tundra"
 
-#: apps/openhouse-installer/ui.cpp:3017
-#: apps/openhouse-overlay/ui.cpp:1270
+#: apps/openhouse-installer/ui.cpp:3019
+#: apps/openhouse-overlay/ui.cpp:1273
 msgid "Kuroshin"
 msgstr "Kuroshin"
 
-#: apps/openhouse-installer/ui.cpp:3808
+#: apps/openhouse-installer/ui.cpp:3827
 #: apps/openhouse-updater/ui.cpp:677
 msgid "Select the dongle"
 msgstr "Выберите донгл"
 
-#: apps/openhouse-installer/ui.cpp:3822
-#: apps/openhouse-overlay/ui.cpp:534
-#: apps/openhouse-overlay/ui.cpp:541
+#: apps/openhouse-installer/ui.cpp:3841
+#: apps/openhouse-overlay/ui.cpp:537
+#: apps/openhouse-overlay/ui.cpp:544
 #: apps/openhouse-updater/ui.cpp:909
 msgid "Update available"
 msgstr "Доступно обновление"
 
-#: apps/openhouse-installer/ui.cpp:3822
-#: apps/openhouse-installer/ui.cpp:3903
-#: apps/openhouse-installer/ui.cpp:4057
-#: apps/openhouse-installer/ui.cpp:4070
+#: apps/openhouse-installer/ui.cpp:3841
+#: apps/openhouse-installer/ui.cpp:3922
+#: apps/openhouse-installer/ui.cpp:4076
+#: apps/openhouse-installer/ui.cpp:4089
 msgid "Up to date"
 msgstr "Последняя версия"
 
-#: apps/openhouse-installer/ui.cpp:3846
+#: apps/openhouse-installer/ui.cpp:3865
 #: apps/openhouse-updater/ui.cpp:644
 msgid "No Doorman Dongles plugged in"
 msgstr "Донглы Doorman не подключены"
 
-#: apps/openhouse-installer/ui.cpp:3846
+#: apps/openhouse-installer/ui.cpp:3865
 #: apps/openhouse-updater/ui.cpp:644
 msgid "Looking for dongles..."
 msgstr "Поиск донглов…"
 
-#: apps/openhouse-installer/ui.cpp:3890
-#: apps/openhouse-installer/ui.cpp:3905
-#: apps/openhouse-installer/ui.cpp:3952
+#: apps/openhouse-installer/ui.cpp:3909
+#: apps/openhouse-installer/ui.cpp:3924
+#: apps/openhouse-installer/ui.cpp:3971
 #: apps/openhouse-updater/ui.cpp:899
 msgid "Updating"
 msgstr "Обновление"
 
-#: apps/openhouse-installer/ui.cpp:4038
+#: apps/openhouse-installer/ui.cpp:4057
 #: apps/openhouse-updater/ui.cpp:266
 msgid "Paired device"
 msgstr "Сопряжённое устройство"
 
-#: apps/openhouse-installer/ui.cpp:4048
+#: apps/openhouse-installer/ui.cpp:4067
 #: apps/openhouse-updater/ui.cpp:907
 msgid "Off, up to date"
 msgstr "Выключено, версия актуальна"
 
-#: apps/openhouse-installer/ui.cpp:4113
-#: apps/openhouse-installer/ui.cpp:4116
+#: apps/openhouse-installer/ui.cpp:4132
+#: apps/openhouse-installer/ui.cpp:4135
 #: apps/openhouse-updater/ui.cpp:653
 #: apps/openhouse-updater/ui.cpp:656
 msgid "Devices off"
 msgstr "Выключенные устройства"
 
-#: apps/openhouse-overlay/ui.cpp:1059
-#: apps/openhouse-overlay/ui.cpp:1059
+#: apps/openhouse-overlay/ui.cpp:1062
+#: apps/openhouse-overlay/ui.cpp:1062
 #: src/common/i18n.hpp:3
 msgid "Manage base stations"
 msgstr "Управление базовыми станциями"
 
-#: apps/openhouse-overlay/ui.cpp:1453
+#: apps/openhouse-overlay/ui.cpp:1456
 #: apps/openhouse-updater/ui.cpp:1044
 msgid "Repeaters"
 msgstr "Ретрансляторы"
