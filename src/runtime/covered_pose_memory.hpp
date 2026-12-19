@@ -33,16 +33,16 @@ class CoveredPoseMemory {
   std::optional<Eigen::Vector3d> Recall(const Eigen::Isometry3d& reference, const Eigen::Matrix3d& device) const {
     if (poses_.size() < size_t(kNeighbors)) return std::nullopt;
     const Eigen::Quaterniond q = Eigen::Quaterniond(reference.linear().transpose() * device).normalized();
-    std::vector<std::pair<double, size_t>> near;
-    near.reserve(poses_.size());
-    for (size_t i = 0; i < poses_.size(); ++i) near.emplace_back(1 - std::abs(poses_[i].q.dot(q)), i);
-    std::partial_sort(near.begin(), near.begin() + kNeighbors, near.end());
-    if (near.front().first > kMatch) return std::nullopt;
+    std::vector<std::pair<double, size_t>> nearest;
+    nearest.reserve(poses_.size());
+    for (size_t i = 0; i < poses_.size(); ++i) nearest.emplace_back(1 - std::abs(poses_[i].q.dot(q)), i);
+    std::partial_sort(nearest.begin(), nearest.begin() + kNeighbors, nearest.end());
+    if (nearest.front().first > kMatch) return std::nullopt;
     Eigen::Vector3d sum = Eigen::Vector3d::Zero();
     double weights = 0;
     for (int k = 0; k < kNeighbors; ++k) {
-      const double w = 1 / (near[k].first + 1e-4);
-      sum += w * poses_[near[k].second].offset;
+      const double w = 1 / (nearest[k].first + 1e-4);
+      sum += w * poses_[nearest[k].second].offset;
       weights += w;
     }
     return reference * Eigen::Vector3d(sum / weights);
