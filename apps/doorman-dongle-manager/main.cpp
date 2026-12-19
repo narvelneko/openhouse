@@ -7,6 +7,8 @@
 //   OPENHOUSE_DONGLE_SNAPSHOT=FILE.ppm  (testing) the frame after ~3 s goes to FILE, then exit
 //   OPENHOUSE_DONGLE_FAKE_RECEIVER=N  (testing) a NekoVR receiver with N stand-in radios
 //   OPENHOUSE_DONGLE_PAGE=slots|radio|channels|firmware|about  (testing) the page shown first
+//   OPENHOUSE_DONGLE_FAKE_ANTENNA=1  (testing, with FAKE_RECEIVER=0) the stand-in is a Doorman Dongle with an antenna switch
+//   OPENHOUSE_DONGLE_SCROLL_END=1  (testing) the page scrolled to its end
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <backends/imgui_impl_glfw.h>

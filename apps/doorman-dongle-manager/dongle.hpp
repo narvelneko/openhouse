@@ -105,6 +105,14 @@ struct SlotState {
   uint32_t radio = 0;        // its radio firmware while it's on ('X'), 0 unknown
   uint32_t storedRadio = 0;  // what the dongle remembers for it, off too (cmd 0x38, firmware 0x002C+), 0 unknown
   std::deque<float> lossHistory, rssiHistory, kbpsHistory;
+  // Antenna diversity (boards with an antenna switch, the Doorman Dongle: cmd 0x71, DongleState::haveAntenna).
+  // The antenna the dongle prefers for this device (0 A, 1 B, -1 not known), and per antenna (0 A, 1 B): the
+  // dongle's smoothed signal and loss, and its share of the polls over the last second.
+  int antPref = -1;
+  struct AntennaSide { int rssi = 0; double lossPercent = -1, pollsPerSec = 0; };
+  std::array<AntennaSide, 2> ant{};
+  int antSwitches = 0;          // preference changes since the dongle started
+  double antRetryPercent = -1;  // a miss retried on the other antenna: how many of those it answered
 };
 
 struct DongleState {
@@ -223,6 +231,14 @@ struct DongleState {
   int scanPasses = 0;
   int scanProgress = 0;              // non-zero while a multi-pass RF scan is running
   int scanTotal = 0;
+  // Antenna diversity (cmds 0x70/0x71; a board with an antenna switch: the Doorman Dongle). RAM only on the dongle:
+  // auto again after every restart. antMode 0 auto, 1 A only, 2 B only; antNow the antenna selected now (0 A, 1 B).
+  bool haveAntenna = false;
+  int antMode = 0, antNow = -1;
+  // With a switch the scan covers each antenna (scanAnt[0] A, [1] B, as scan / scanAvg / scanBusyPct); scan
+  // itself is then the worse of the two per channel, for the channel grades and the auto-pick.
+  struct AntennaScan { std::vector<uint8_t> peak, avg, busyPct; };
+  std::array<AntennaScan, 2> scanAnt{};
   // firmware with timing modes and repeaters (it answers 0x3F), asked again after a reset
   bool extras = false;
   // timing mode (0x2D, read with the link timing above)
@@ -337,6 +353,8 @@ class Dongle {
   void SetRepeaterMode(bool on, Done done);
   // Keep dongle LED always on (0x4D, fw 0x0059+, kept on the dongle): disables 60 s auto-dim.
   void SetLedAlwaysOn(bool on, Done done);
+  // Antenna diversity mode (0x70, until the dongle restarts): 0 auto, 1 A only, 2 B only.
+  void SetAntennaMode(int mode, Done done);
   // Low latency (0x4A, kept on the dongle): on, the radios drop frames rather than deliver them late.
   void SetLowLatency(bool on, Done done);
   // Testing switches (0x4B, until the dongle restarts): DML_TST_* bits.
@@ -354,7 +372,8 @@ class Dongle {
   void OpenNextStream();
   void Close();
   bool Command(uint8_t cmd, const uint8_t* args, size_t n, Reply* reply, int timeoutMs = 300);
-  bool RunOneScanSweep(std::vector<uint8_t>* sweep);
+  bool RunOneScanSweep(std::vector<uint8_t>* sweep, uint8_t antenna = 0);   // antenna: 0 default, 1 A, 2 B (0x22 byte 1)
+  void PollAntenna(double now);
   void ReadPending(int timeoutMs);
   void OnReport(const uint8_t* r, int n);
   void OnFrame(int slot, const uint8_t* f, int n);
@@ -441,6 +460,11 @@ class Dongle {
   // repeater counters (0x3D / 0x3E totals), for the rates
   struct RepCounters { bool have = false; int running = 0; double t = 0; uint32_t sat[kMaxRepeaters][3]{}; uint32_t slot[kSlots][2]{}; uint32_t me[3]{}; uint32_t heard[kSlots]{}; };
   RepCounters rep_;
+  // antenna counters (0x71 polls A @6, polls B @14), for the per-antenna poll rates
+  int antProbe_ = -1;                         // 0x70 answered as a switch: -1 not asked yet, 0 no, 1 yes
+  int antMisses_ = 0;                         // 0x70 asks without an answer in a row
+  struct AntCounters { bool have = false; double t = 0; uint32_t polls[2]{}; };
+  std::array<AntCounters, kSlots> antCounters_{};
   double nextRepeater_ = 0;
   struct ChannelSample { uint16_t mask = 0; std::array<uint8_t, kHops> loss{}; };
   std::deque<ChannelSample> chHistory_;
