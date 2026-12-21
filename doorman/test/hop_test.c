@@ -2435,6 +2435,7 @@ int main(int argc, char **argv)
   test_coast_steady();
   radio_step = NULL; run_radio_clock = 0;
   test_current_join_lag();
+  test_join_antennas();
   run_radio_clock = 1; test_sync_storm(0); run_radio_clock = 0; radio_step = NULL;
   test_torn_save();                                         /* last: it leaves a list behind */
   printf("hop_test: %d checks, %d failed\n", checks, fails);

@@ -489,6 +489,9 @@ static int handle(const uint8_t *in, uint16_t len, uint8_t *out, uint8_t *action
         put32(d + 32, usb_defers); put16(d + 36, task_gap_max);   /* under HANG_MS, or an erase */
         put32(d + 38, ms_ticks - cmd_ms);
         put16(d + 42, gap_marks); put32(d + 44, long_gaps);   /* (0x005B) */
+#if BOARD_HAS_BUTTON
+        d[48] = (uint8_t)(2 | (btn_armed && btn_down));    /* bit 1: has a button; bit 0: pressed (debounced) */
+#endif
         break;
     case CMD_BANK_BEGIN: {
         uint32_t size, crc; memcpy(&size, in + 2, 4); memcpy(&crc, in + 6, 4);

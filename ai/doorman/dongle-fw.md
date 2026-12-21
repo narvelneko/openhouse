@@ -171,7 +171,7 @@ ceiling ≈ 8 devices per dongle (needs `DML_SLOTS` and the USB split changed); 
   and pairing page 0xEC000. REGOUT0 3.3 V (board field `"regout0": "3v3"`, set once like the PCA10059's 3.0 V). RGB
   LED, common anode: R P1.03, G P0.06, B P1.06 (`rgb_scale` 30/100/100: its red is much brighter). Button P1.04 to
   GND, internal pull-up: a short press wakes the light, 3-10 s opens pairing for 30 s (cyan while held, red past
-  10 s = nothing), cmd 0x02 byte 42 = 2 | pressed. Antenna switch PE4259, control P1.02: high (and hi-Z, a 100 k
+  10 s = nothing), cmd 0x02 byte 48 = 2 | pressed. Antenna switch PE4259, control P1.02: high (and hi-Z, a 100 k
   pull-up) = antenna A (J2), low = B (J3). P1.02-P1.06 are low-frequency pins: standard drive, slow toggling only.
   SYNC test pad P1.00 (defined, unused). It stays in this fork for now.
 * Everything is behind board-header switches (`BOARD_HAS_ANTSW`, `BOARD_HAS_BUTTON`, `BOARD_RGB_SCALE_*`,

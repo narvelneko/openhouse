@@ -448,7 +448,7 @@ def main():
         print(dict(zip("usb_rx usb_tx uptime_ms".split(), struct.unpack_from("<3I", d))))
         print(dict(zip("asserts last_assert_line bus_resets suspends dma_defers max_task_gap_ms ms_since_command".split(),   # 0 before 0x0056
                        struct.unpack_from("<4HIHI", d, 24))))
-        if len(d) > 42 and d[42] & 2: print("button", "pressed" if d[42] & 1 else "up")   # a board with one (byte 42)
+        if len(d) > 48 and d[48] & 2: print("button", "pressed" if d[48] & 1 else "up")   # a board with one (byte 48)
         for k in range(6):
             s = slot_stats(h, k)
             if s["polls"]: print(f"slot {k}:", s)
