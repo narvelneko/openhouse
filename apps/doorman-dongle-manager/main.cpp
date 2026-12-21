@@ -10,6 +10,8 @@
 //   OPENHOUSE_DONGLE_FAKE_USB=compat|failsafe  (testing, with the fake receiver) compatibility mode, or the USB fail-safe
 //   --failsafe OHDG-...  started by the driver for a dongle in its USB fail-safe: that dongle picked (nothing when
 //                        the manager is open already: it shows the warning itself)
+//   OPENHOUSE_DONGLE_FAKE_ANTENNA=1  (testing, with FAKE_RECEIVER=0) the stand-in is a Doorman Dongle with an antenna switch
+//   OPENHOUSE_DONGLE_SCROLL_END=1  (testing) the page scrolled to its end
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <backends/imgui_impl_glfw.h>

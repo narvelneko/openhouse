@@ -349,6 +349,9 @@ void Dongle::Poll(double now) {
         rep_.have = false;   // its counters restarted too
         state_.haveTiming = false;
         probed_ = false;
+        antProbe_ = -1;   // its antenna counters restarted too
+        antMisses_ = 0;
+        for (auto& c : antCounters_) c.have = false;
       }
       lastUptime_ = state_.uptimeMs;
       state_.crashCount = Rd32(d + 28);
@@ -543,6 +546,7 @@ void Dongle::Poll(double now) {
       }
     }
     if (!probed_) ProbeFeatures();
+    PollAntenna(now);
     const uint8_t keep = 0xFF;
     if (Command(kLink, &keep, 1, &r)) { std::lock_guard lock(mutex_); state_.linkOn = r.data[0]; }
     // names, kept on the dongle (0x0025+): every paired slot's, once a second
@@ -696,6 +700,94 @@ void Dongle::TakeTiming(const uint8_t* d, double now) {
 }
 
 // Firmware without timing modes and repeaters answers 0x3F with status 1 (unknown command).
+// Antenna diversity (0x70 / 0x71, boards with an antenna switch; elsewhere 0x70 is an unknown command, status 1).
+// Asked once after connect or a restart; with a switch, the mode and every paired slot's page once a second.
+void Dongle::PollAntenna(double now) {
+  if (antProbe_ == 0) return;
+  Reply r;
+  const uint8_t read[2] = {0, 0};   // set nothing: only reads
+  if (!Command(0x70, read, sizeof read, &r)) {
+    if (r.status > 0) {             // answered: no switch on this board
+      antProbe_ = 0;
+      std::lock_guard lock(mutex_);
+      state_.haveAntenna = false;
+    }
+    else if (antProbe_ < 0 && ++antMisses_ >= 5) antProbe_ = 0;   // never answers: stop asking (300 ms each)
+    return;                          // no answer: ask again next second
+  }
+  antMisses_ = 0;
+  antProbe_ = r.data[0] == 1 ? 1 : 0;
+  {
+    std::lock_guard lock(mutex_);
+    state_.haveAntenna = antProbe_ == 1;
+    state_.antMode = r.data[1];
+    state_.antNow = r.data[9];
+  }
+  if (antProbe_ != 1) return;
+  for (int slot = 0; slot < kSlots; ++slot) {
+    bool active;
+    {
+      std::lock_guard lock(mutex_);
+      if (slot >= state_.slotCount) break;
+      active = state_.slots[size_t(slot)].active;
+    }
+    auto& c = antCounters_[size_t(slot)];
+    if (!active) {
+      c.have = false;
+      std::lock_guard lock(mutex_);
+      auto& s = state_.slots[size_t(slot)];
+      s.antPref = -1;
+      s.ant = {};
+      s.antRetryPercent = -1;
+      continue;
+    }
+    const uint8_t page[2] = {uint8_t(slot), 0};
+    if (!Command(0x71, page, sizeof page, &r)) continue;
+    const uint8_t* d = r.data.data();
+    const auto u16 = [d](int at) { return int(d[at] | d[at + 1] << 8); };
+    const uint32_t polls[2] = {Rd32(d + 6), Rd32(d + 14)};
+    std::lock_guard lock(mutex_);
+    auto& s = state_.slots[size_t(slot)];
+    s.antPref = d[1] <= 1 ? d[1] : -1;
+    for (int k = 0; k < 2; ++k) {
+      auto& side = s.ant[size_t(k)];
+      const int dbm16 = u16(22 + 2 * k);
+      const int samples = d[26 + k];
+      side.rssi = dbm16 && samples ? -int(std::lround(dbm16 / 16.0)) : 0;
+      side.lossPercent = samples || polls[k] ? u16(30 + 2 * k) * 100.0 / 4096.0 : -1;
+      if (c.have && now > c.t) side.pollsPerSec = (polls[k] - c.polls[k]) / (now - c.t);
+    }
+    s.antSwitches = u16(34);
+    const uint32_t retries = Rd32(d + 36), answered = Rd32(d + 40);
+    s.antRetryPercent = retries ? 100.0 * answered / retries : -1;
+    c.have = true;
+    c.t = now;
+    c.polls[0] = polls[0];
+    c.polls[1] = polls[1];
+  }
+}
+
+void Dongle::SetAntennaMode(int mode, Done done) {
+  if (mode < 0 || mode > 2) { if (done) done(false, "unknown antenna mode"); return; }
+  const char* what = mode == 0 ? "Antennas: automatic" : mode == 1 ? "Antenna A only" : "Antenna B only";
+  if (fake_) {
+    { std::lock_guard lock(mutex_); state_.antMode = mode; }
+    if (done) done(true, what);
+    return;
+  }
+  Queue([=, this] {
+    const uint8_t a[3] = {1, 0, uint8_t(mode)};   // set bit 0: the mode only
+    Reply r;
+    if (!Command(0x70, a, sizeof a, &r) || r.data[0] != 1) { if (done) done(false, "this dongle has no antenna switch"); return; }
+    {
+      std::lock_guard lock(mutex_);
+      state_.antMode = r.data[1];
+      state_.antNow = r.data[9];
+    }
+    if (done) done(true, what);
+  });
+}
+
 void Dongle::ProbeFeatures() {
   Reply r;
   Command(kRole, &kKeep, 1, &r);
@@ -1190,7 +1282,7 @@ void Dongle::Identify(int slot, Done done) {
   });
 }
 
-bool Dongle::RunOneScanSweep(std::vector<uint8_t>* sweep) {
+bool Dongle::RunOneScanSweep(std::vector<uint8_t>* sweep, uint8_t antenna) {
   sweep->clear();
   for (uint8_t first : {uint8_t(0), uint8_t(60)}) {  // 60 channels a request: 2400..2480 MHz in two
     Reply r;
@@ -1202,7 +1294,8 @@ bool Dongle::RunOneScanSweep(std::vector<uint8_t>* sweep) {
        the same collision. */
     bool ok = false;
     for (int attempt = 0; attempt < kScanAttempts && !stop_ && alive_; ++attempt) {
-      if (Command(kScan, &first, 1, &r, 1500)) { ok = true; break; }
+      const uint8_t args[2] = {first, antenna};   // byte 1: the antenna (boards with a switch; others ignore it)
+      if (Command(kScan, args, antenna ? 2 : 1, &r, 1500)) { ok = true; break; }
       if (attempt + 1 < kScanAttempts) {
         const double until = Now() + kScanRetryGap;
         while (!stop_ && Now() < until) ReadPending(20);
@@ -1325,52 +1418,83 @@ void Dongle::Scan(Done done, int passes) {
   passes = std::clamp(passes, 1, 20);
   Queue([=, this] {
     if (diagActive_) FinishDiag(Now());
-    std::vector<uint8_t> peak(kScanBins, 0xFF);
-    std::array<uint32_t, kScanBins> sum{};
-    std::array<uint16_t, kScanBins> cnt{}, busy{};
+    bool both = false;   // a board with an antenna switch: every pass sweeps antenna A, then B
     {
       std::lock_guard lock(mutex_);
       state_.scanProgress = 0;
       state_.scanTotal = passes;
+      both = state_.haveAntenna;
     }
-    bool ok = true;
-    int completed = 0;
-    for (int p = 0; p < passes && !stop_; ++p) {
-      std::vector<uint8_t> sweep;
-      if (!RunOneScanSweep(&sweep)) { ok = false; break; }
-      for (size_t i = 0; i < kScanBins; ++i) {
-        if (sweep[i] == 0xFF) continue;
-        if (peak[i] == 0xFF || sweep[i] < peak[i]) peak[i] = sweep[i];
-        sum[i] += sweep[i];
-        ++cnt[i];
-        if (sweep[i] < 75) ++busy[i];  // stronger than -75 dBm
+    // per antenna (one without a switch: [0] only): peak (strongest), sum, count, busy passes per 1 MHz bin
+    struct Acc {
+      std::vector<uint8_t> peak = std::vector<uint8_t>(kScanBins, 0xFF);
+      std::array<uint32_t, kScanBins> sum{};
+      std::array<uint16_t, kScanBins> cnt{}, busy{};
+      void Add(const std::vector<uint8_t>& sweep) {
+        for (size_t i = 0; i < kScanBins; ++i) {
+          if (sweep[i] == 0xFF) continue;
+          if (peak[i] == 0xFF || sweep[i] < peak[i]) peak[i] = sweep[i];
+          sum[i] += sweep[i];
+          ++cnt[i];
+          if (sweep[i] < 75) ++busy[i];  // stronger than -75 dBm
+        }
       }
-      ++completed;
-      std::vector<uint8_t> avg(kScanBins, 0xFF), busyPct(kScanBins, 0);
-      for (size_t i = 0; i < kScanBins; ++i) {
-        if (cnt[i] == 0) continue;
-        avg[i] = uint8_t((sum[i] + cnt[i] / 2) / cnt[i]);
-        busyPct[i] = uint8_t((100u * busy[i] + cnt[i] / 2) / cnt[i]);
+      DongleState::AntennaScan Result() const {
+        DongleState::AntennaScan out{peak, std::vector<uint8_t>(kScanBins, 0xFF), std::vector<uint8_t>(kScanBins, 0)};
+        for (size_t i = 0; i < kScanBins; ++i) {
+          if (cnt[i] == 0) continue;
+          out.avg[i] = uint8_t((sum[i] + cnt[i] / 2) / cnt[i]);
+          out.busyPct[i] = uint8_t((100u * busy[i] + cnt[i] / 2) / cnt[i]);
+        }
+        return out;
       }
+    };
+    std::array<Acc, 2> acc;
+    // Trackers drop back to joining after 1 s without a poll: leave a ~0.7 s tracking window between sweeps
+    // while devices are connected so deep RF scans never force rejoins.
+    const auto pause = [this] {
       bool anyActive = false;
       {
         std::lock_guard lock(mutex_);
-        state_.scan = peak;
-        state_.scanAvg = std::move(avg);
-        state_.scanBusyPct = std::move(busyPct);
+        for (const auto& s : state_.slots) anyActive |= s.active;
+      }
+      const double resumeUntil = Now() + (anyActive ? 0.70 : 0.025);
+      while (!stop_ && Now() < resumeUntil) ReadPending(20);
+    };
+    bool ok = true;
+    int completed = 0;
+    for (int p = 0; p < passes && !stop_ && ok; ++p) {
+      for (int a = 0; a < (both ? 2 : 1); ++a) {
+        if (a) pause();
+        std::vector<uint8_t> sweep;
+        if (!RunOneScanSweep(&sweep, both ? uint8_t(1 + a) : uint8_t(0))) { ok = false; break; }
+        acc[size_t(a)].Add(sweep);
+      }
+      if (!ok) break;
+      ++completed;
+      std::array<DongleState::AntennaScan, 2> res{acc[0].Result(), both ? acc[1].Result() : DongleState::AntennaScan{}};
+      DongleState::AntennaScan worse = res[0];
+      if (both)   // per channel the worse antenna: the stronger noise (smaller -dBm), the busier
+        for (size_t i = 0; i < kScanBins; ++i) {
+          const auto stronger = [](uint8_t x, uint8_t y) { return x == 0xFF ? y : y == 0xFF ? x : std::min(x, y); };
+          worse.peak[i] = stronger(res[0].peak[i], res[1].peak[i]);
+          worse.avg[i] = stronger(res[0].avg[i], res[1].avg[i]);
+          worse.busyPct[i] = std::max(res[0].busyPct[i], res[1].busyPct[i]);
+        }
+      {
+        std::lock_guard lock(mutex_);
+        state_.scan = std::move(worse.peak);
+        state_.scanAvg = std::move(worse.avg);
+        state_.scanBusyPct = std::move(worse.busyPct);
+        if (both) state_.scanAnt = std::move(res);
+        else state_.scanAnt = {};
         state_.scanFirst = 0;
         state_.scanTime = Now();
         state_.scanPeakHold = completed > 1;
         state_.scanPasses = completed;
         state_.scanProgress = completed;
-        for (const auto& s : state_.slots) anyActive |= s.active;
       }
-      // Trackers drop back to joining after 1 s without a poll: leave a ~0.7 s tracking window
-      // between sweeps while devices are connected so deep RF scans never force rejoins.
-      if (p + 1 < passes && !stop_) {
-        const double resumeUntil = Now() + (anyActive ? 0.70 : 0.025);
-        while (!stop_ && Now() < resumeUntil) ReadPending(20);
-      }
+      if (p + 1 < passes && !stop_) pause();
     }
     {
       std::lock_guard lock(mutex_);
@@ -1683,6 +1807,41 @@ DongleManager::DongleManager() {
         st.joined += sl.active;
       }
       st.kBytesPerSec = 2.1 * st.joined;
+      // OPENHOUSE_DONGLE_FAKE_ANTENNA (with a plain one): a Doorman Dongle, its antenna switch and two band scans
+      if (plain && std::getenv("OPENHOUSE_DONGLE_FAKE_ANTENNA")) {
+        st.board = 100;
+        st.softdeviceVariant = false;
+        st.firmware = 0x0059;
+        st.haveAntenna = true;
+        st.antNow = 1;
+        for (int i = 0; i < kSlots; ++i) {
+          auto& sl = st.slots[size_t(i)];
+          if (!sl.active) continue;
+          sl.antPref = i == 4 ? 0 : 1;
+          sl.ant[0] = {-56 - i, 5.0 + i, i == 4 ? 140.0 : 12.0};
+          sl.ant[1] = {-49 - i, 1.0 + 0.5 * i, i == 4 ? 20.0 : 150.0};
+          sl.antSwitches = 3 * i;
+          sl.antRetryPercent = 90 + i;
+        }
+        constexpr int kBins = 81;   // 2400..2480 MHz
+        for (int a = 0; a < 2; ++a) {
+          auto& sc = st.scanAnt[size_t(a)];
+          sc.peak.assign(kBins, 95);
+          for (int i = 0; i < kBins; ++i) {
+            const int wifi = std::abs(i - 37) < 10 ? 40 - 3 * std::abs(i - 37) : std::abs(i - 12) < 10 ? 30 - 3 * std::abs(i - 12) : 0;
+            sc.peak[size_t(i)] = uint8_t(std::clamp(95 - wifi + (a ? 6 : 0) - (i * 7 + a * 3) % 5, 30, 100));
+          }
+          sc.avg = sc.peak;
+          for (auto& v : sc.avg) v = uint8_t(std::min(100, v + 8));
+          sc.busyPct.assign(kBins, 0);
+        }
+        st.scan = st.scanAnt[0].peak;
+        st.scanAvg = st.scanAnt[0].avg;
+        st.scanBusyPct = st.scanAnt[0].busyPct;
+        st.scanPeakHold = true;
+        st.scanPasses = 12;
+        st.scanTime = Now();
+      }
       dongles_.push_back(std::make_shared<Dongle>(std::move(st)));
     }
   }

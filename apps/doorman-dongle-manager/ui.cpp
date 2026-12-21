@@ -217,6 +217,44 @@ void SignalBars(int rssi) {
   ImGui::Dummy(ImVec2(DrawBars(ImGui::GetWindowDrawList(), p, h, rssi), h));
 }
 
+// Antenna diversity (a dongle with an antenna switch, the Doorman Dongle): antenna A (J2) and B (J3), each its colour.
+const ImVec4 kAntA = kInfo, kAntB{0.78f, 0.58f, 1.00f, 1};
+const ImVec4& AntennaColor(int a) { return a == 0 ? kAntA : a == 1 ? kAntB : kOff; }
+const char* AntennaName(int a) { return a == 0 ? TR("Antenna A") : a == 1 ? TR("Antenna B") : TR("Antenna"); }
+// The antenna a device is on: the one the dongle is held to, else the one it prefers for this device (-1: not known).
+int AntennaInUse(const DongleState& d, const SlotState& s) {
+  if (!d.haveAntenna || !s.active) return -1;
+  return d.antMode == 1 ? 0 : d.antMode == 2 ? 1 : s.antPref;
+}
+// One antenna's numbers for a device: "-49 dBm, 1.2 % loss".
+std::string AntennaLine(const SlotState::AntennaSide& a) {
+  if (!a.rssi) return TR("not heard yet");
+  if (a.lossPercent < 0) return lh::i18n::Fmt(TR("%d dBm"), a.rssi);
+  return lh::i18n::Fmt(TR("%d dBm, %.1f %% loss"), a.rssi, a.lossPercent);
+}
+void AntennaTooltip(const DongleState& d, const SlotState& s) {
+  if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
+  ImGui::BeginTooltip();
+  for (int a = 0; a < 2; ++a) {
+    ImGui::TextColored(AntennaColor(a), "%s", AntennaName(a));
+    ImGui::SameLine();
+    ImGui::TextUnformatted(AntennaLine(s.ant[size_t(a)]).c_str());
+  }
+  if (d.antMode) ImGui::TextDisabled("%s", d.antMode == 1 ? TR("Held to antenna A") : TR("Held to antenna B"));
+  else ImGui::TextDisabled(TR("Switched antennas %d times"), s.antSwitches);
+  ImGui::EndTooltip();
+}
+// A table cell: the letter of the antenna in use, coloured, its numbers in the tooltip.
+void AntennaCell(const DongleState& d, const SlotState& s) {
+  const int a = AntennaInUse(d, s);
+  if (a < 0) { ImGui::TextDisabled("-"); return; }
+  ImGui::BeginGroup();
+  ImGui::TextColored(AntennaColor(a), "%s", a == 0 ? NOTR("A") : NOTR("B"));
+  if (d.antMode) { ImGui::SameLine(0, 4); ImGui::TextDisabled(TR("only")); }
+  ImGui::EndGroup();
+  AntennaTooltip(d, s);
+}
+
 // A small graph with its current value written on it.
 void Graph(const char* id, const std::deque<float>& h, float lo, float hi, const ImVec4& color, const char* overlay,
            float width, float height) {
@@ -496,6 +534,8 @@ void Ui::Draw(float width, float height) {
       }
     }
   }
+  static const bool scrollDown = std::getenv("OPENHOUSE_DONGLE_SCROLL_END") != nullptr;   // testing, with the snapshot
+  if (scrollDown) ImGui::SetScrollY(ImGui::GetScrollMaxY());
   ImGui::EndChild();
   StatusBar();
   FailsafePopup();
@@ -900,11 +940,15 @@ void Ui::Overview(const DongleState& d) {
 
   ImGui::Spacing();
   ImGui::SeparatorText(TR("Slots"));
-  if (ImGui::BeginTable("slots", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+  if (ImGui::BeginTable("slots", d.haveAntenna ? 8 : 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
     ImGui::TableSetupColumn(TR("Slot"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4);
     ImGui::TableSetupColumn(TR("Device"));
     ImGui::TableSetupColumn(TR("Status"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 7);
     ImGui::TableSetupColumn(TR("Signal"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 8);
+    if (d.haveAntenna) {
+      const char* antenna = TR("Antenna");
+      ImGui::TableSetupColumn(antenna, ImGuiTableColumnFlags_WidthFixed, std::max(ImGui::GetFontSize() * 5, ImGui::CalcTextSize(antenna).x));
+    }
     ImGui::TableSetupColumn(TR("Loss"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 5);
     ImGui::TableSetupColumn(TR("Data"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6);
     ImGui::TableSetupColumn(TR("Key"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 7);
@@ -926,6 +970,11 @@ void Ui::Overview(const DongleState& d) {
       ImGui::AlignTextToFramePadding();
       if (s.active) { SignalBars(s.rssiDongle); ImGui::SameLine(); ImGui::TextColored(RssiColor(s.rssiDongle), TR("%d dBm"), s.rssiDongle); }
       else ImGui::TextDisabled("-");
+      if (d.haveAntenna) {
+        ImGui::TableNextColumn();
+        ImGui::AlignTextToFramePadding();
+        AntennaCell(d, s);
+      }
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
       if (s.active && s.lossPercent >= 0) ImGui::TextColored(LossColor(s.lossPercent), "%.1f %%", s.lossPercent); else ImGui::TextDisabled("-");
@@ -943,6 +992,17 @@ void Ui::Overview(const DongleState& d) {
   for (int k = 0; k < kHops; ++k) on += (d.channelMask >> k) & 1;
   ImGui::TextDisabled(TR("Radio on %d of %d channels, now at %d MHz  |  firmware %d  |  up %s"), on, kHops, 2400 + d.currentChannel,
                       d.firmware, Uptime(d.uptimeMs).c_str());
+  if (d.haveAntenna) {   // "Antennas: automatic  |  4 devices on B, 1 on A"
+    int onA = 0, onB = 0;
+    for (int i = 0; i < d.slotCount; ++i) {
+      const int a = AntennaInUse(d, d.slots[size_t(i)]);
+      onA += a == 0;
+      onB += a == 1;
+    }
+    std::string line = d.antMode == 1 ? TR("Antennas: A only") : d.antMode == 2 ? TR("Antennas: B only") : TR("Antennas: automatic");
+    if (onA + onB) line += lh::i18n::Fmt(TR("  |  devices on A %d, on B %d"), onA, onB);
+    ImGui::TextDisabled("%s", line.c_str());
+  }
   if (d.extras && d.haveTiming) {   // "Timing mode 3  Adaptive  [DEFAULT]"
     if (TimingModeOffered(d.modeNow)) ImGui::TextDisabled(TR("Timing mode %d"), d.modeNow);
     else ImGui::TextDisabled(TR("Timing"));
@@ -974,7 +1034,8 @@ void Ui::SlotCard(const std::shared_ptr<Dongle>& dongle, const DongleState& d, i
   const float wrapWidth = std::max(1.f, width - st.WindowPadding.x * 2 - st.ChildBorderSize * 2);
   const float radioHeight = ImGui::CalcTextSize(radioId.c_str(), nullptr, false, wrapWidth).y;
   const float extraHeight = std::max(0.f, radioHeight - lineHeight);
-  const float cardH = st.WindowPadding.y * 2 + titleH + st.ItemSpacing.y * 9 + ImGui::GetTextLineHeight() * 6 +
+  const int lines = d.haveAntenna ? 7 : 6;   // a dongle with an antenna switch: a line for the antenna
+  const float cardH = st.WindowPadding.y * 2 + titleH + st.ItemSpacing.y * float(lines + 3) + ImGui::GetTextLineHeight() * float(lines) +
                       extraHeight + ImGui::GetFrameHeight() * 1.25f + 2;
   ImGui::BeginChild("card", ImVec2(width, cardH), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
   ImGui::PopStyleColor();
@@ -1033,6 +1094,22 @@ void Ui::SlotCard(const std::shared_ptr<Dongle>& dongle, const DongleState& d, i
     ImGui::SameLine();
     ImGui::TextColored(LossColor(s.lossPercent), TR("%.1f %% loss"), std::max(0.0, s.lossPercent));
     ImGui::Text(TR("%.1f kB/s   IMU %.0f Hz   light %.0f/s"), s.kBytesPerSec, s.imuHz, s.lightPerSec);
+    if (d.haveAntenna) {   // "Antenna B   A -56 dBm   B -49 dBm"
+      const int a = AntennaInUse(d, s);
+      ImGui::BeginGroup();
+      if (a < 0) ImGui::TextDisabled(TR("Antenna not known yet"));
+      else {
+        ImGui::TextColored(AntennaColor(a), "%s", AntennaName(a));
+        if (d.antMode) { ImGui::SameLine(0, 4); ImGui::TextDisabled(TR("only")); }
+        for (int k = 0; k < 2; ++k)
+          if (s.ant[size_t(k)].rssi) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("  %s %d dBm", k == 0 ? NOTR("A") : NOTR("B"), s.ant[size_t(k)].rssi);
+          }
+      }
+      ImGui::EndGroup();
+      AntennaTooltip(d, s);
+    }
     KeyLine(s.key);
   } else {
     ImGui::TextDisabled(TR("Turned off or out of range"));
@@ -1513,7 +1590,7 @@ void Ui::StartReceiverUpdate(std::vector<RadioView> radios, const fs::path& dir)
 void Ui::Radio(const DongleState& d) {
   Title(TR("Radio"), lh::ui::Icon::Wireless);
   // every slot, one row each
-  if (ImGui::BeginTable("radio", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+  if (ImGui::BeginTable("radio", d.haveAntenna ? 10 : 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
     const float fs = ImGui::GetFontSize();
     const char* slot = TR("Slot");
     ImGui::TableSetupColumn(slot, ImGuiTableColumnFlags_WidthFixed, std::max(fs * 3, ImGui::CalcTextSize(slot).x));
@@ -1522,6 +1599,10 @@ void Ui::Radio(const DongleState& d) {
       ImGui::TableSetupColumn(c, ImGuiTableColumnFlags_WidthFixed, std::max(fs * 5.2f, ImGui::CalcTextSize(c).x));
     const char* signal = TR("Signal d / t");
     ImGui::TableSetupColumn(signal, ImGuiTableColumnFlags_WidthFixed, std::max(fs * 7.5f, ImGui::CalcTextSize(signal).x));
+    if (d.haveAntenna) {
+      const char* antenna = TR("Antenna");
+      ImGui::TableSetupColumn(antenna, ImGuiTableColumnFlags_WidthFixed, std::max(fs * 4.5f, ImGui::CalcTextSize(antenna).x));
+    }
     ImGui::TableHeadersRow();
     for (int i = 0; i < d.slotCount; ++i) {
       const auto& s = d.slots[i];
@@ -1545,8 +1626,21 @@ void Ui::Radio(const DongleState& d) {
       ImGui::TextColored(RssiColor(s.rssiDongle), "%d", s.rssiDongle);
       ImGui::SameLine(0, 4); ImGui::TextDisabled("/"); ImGui::SameLine(0, 4);
       ImGui::TextColored(RssiColor(s.rssiDevice), TR("%d dBm"), s.rssiDevice);
+      if (d.haveAntenna) { ImGui::TableNextColumn(); AntennaCell(d, s); }
     }
     ImGui::EndTable();
+  }
+  if (d.haveAntenna) {   // the dongle's antenna switch: automatic, or held to one antenna (until the dongle restarts)
+    ImGui::Spacing();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(TR("Antennas"));
+    const char* modes[3] = {TR("Automatic"), TR("A only"), TR("B only")};
+    for (int m = 0; m < 3; ++m) {
+      ImGui::SameLine();
+      if (ImGui::RadioButton(modes[m], d.antMode == m) && d.antMode != m) Current()->SetAntennaMode(m, Report(TR("Antennas")));
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", d.antMode ? TR("Back to automatic when the dongle restarts") : TR("Each device uses whichever antenna hears it better"));
   }
   // the selected slot in detail: graphs over the last two minutes
   const auto& s = d.slots[selectedSlot_];
@@ -1594,6 +1688,17 @@ void Ui::Radio(const DongleState& d) {
     }
     std::snprintf(a, sizeof a, "%.0f / s", s.deviceDropsPerSec); std::snprintf(b, sizeof b, "%.1f / s", s.deviceReplyDropsPerSec);
     row(TR("Dropped on the device"), a, TR("Replies dropped"), b);
+    if (d.haveAntenna) {   // per antenna: signal, loss, polls a second; how often the preference moved
+      for (int k = 0; k < 2; ++k) {
+        const auto& side = s.ant[size_t(k)];
+        const std::string polls = lh::i18n::Fmt(TR("%.0f polls/s"), side.pollsPerSec);
+        row(AntennaName(k), AntennaLine(side), k == 0 ? TR("Polls on A") : TR("Polls on B"), polls);
+      }
+      const int inUse = AntennaInUse(d, s);
+      const std::string retry = s.antRetryPercent >= 0 ? lh::i18n::Fmt(TR("%.0f %% answered"), s.antRetryPercent) : std::string("-");
+      row(TR("Antenna in use"), inUse < 0 ? std::string("-") : std::string(AntennaName(inUse)), TR("Retries on the other antenna"), retry);
+      row(TR("Antenna changes"), std::to_string(s.antSwitches), "", "");
+    }
     if (s.airKBytesPerSec > 0 && s.kBytesPerSec > 0) {
       std::snprintf(a, sizeof a, TR("%.0f %% smaller"), 100.0 * (1 - s.airKBytesPerSec / s.kBytesPerSec));
       std::snprintf(b, sizeof b, "%llu", static_cast<unsigned long long>(s.frames));
@@ -2286,15 +2391,19 @@ void Ui::Channels(const DongleState& d) {
     ImGui::TextDisabled("%s", scanStatus.c_str());
   }
 
-  if (!d.scan.empty()) {
-    const float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetFontSize() * 9.5f;
+  // One band chart: peak (and average, after several passes) per 1 MHz, the Wi-Fi channels, Doorman's hop channels.
+  // other: the second antenna's scan (a dongle with an antenna switch), for the tooltip.
+  const auto bandChart = [&](const char* id, const std::vector<uint8_t>& peak, const std::vector<uint8_t>& avgs,
+                             const std::vector<uint8_t>& busy, float w, const DongleState::AntennaScan* other, const char* otherName) {
+    const float h = ImGui::GetFontSize() * 9.5f;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), U32(ImVec4(0.06f, 0.07f, 0.09f, 1)), 4);
-    const int n = int(d.scan.size());
+    const int n = int(peak.size());
     const float bw = w / n, label = ImGui::GetTextLineHeight() * 1.4f;
     const float base = p.y + h - label;
     const float plotH = std::max(10.f, base - (p.y + 4));
+    const bool narrow = w < ImGui::GetFontSize() * 40;   // half width: the two antennas side by side
 
     // Standard Wi-Fi 1 / 6 / 11 reference regions (20 MHz around 2412 / 2437 / 2462 MHz)
     for (int wch : {12, 37, 62}) {
@@ -2307,14 +2416,14 @@ void Ui::Channels(const DongleState& d) {
 
     // Peak RSSI (translucent) + Average RSSI (solid foreground) per 1 MHz bin
     for (int i = 0; i < n; ++i) {
-      if (d.scan[i] == 0xFF) continue;
-      const float peakDbm = -float(d.scan[i]);
+      if (peak[size_t(i)] == 0xFF) continue;
+      const float peakDbm = -float(peak[size_t(i)]);
       const float peakFrac = std::clamp((peakDbm + 100.f) / 60.f, 0.f, 1.f);
       const ImVec4 pc = peakDbm > -60 ? kBad : peakDbm > -75 ? kWarn : kGood;
-      const float x0 = p.x + i * bw + 1, x1 = p.x + (i + 1) * bw - 1;
-      if (d.scanPeakHold && size_t(i) < d.scanAvg.size() && d.scanAvg[size_t(i)] != 0xFF) {
+      const float x0 = p.x + i * bw + (narrow ? 0.5f : 1.f), x1 = p.x + (i + 1) * bw - (narrow ? 0.5f : 1.f);
+      if (d.scanPeakHold && size_t(i) < avgs.size() && avgs[size_t(i)] != 0xFF) {
         dl->AddRectFilled(ImVec2(x0, base - std::max(2.f, peakFrac * plotH)), ImVec2(x1, base), U32(pc, 0.35f));
-        const float avgDbm = -float(d.scanAvg[size_t(i)]);
+        const float avgDbm = -float(avgs[size_t(i)]);
         const float avgFrac = std::clamp((avgDbm + 100.f) / 60.f, 0.f, 1.f);
         const ImVec4 ac = avgDbm > -60 ? kBad : avgDbm > -75 ? kWarn : kGood;
         dl->AddRectFilled(ImVec2(x0, base - std::max(2.f, avgFrac * plotH)), ImVec2(x1, base), U32(ac, 0.90f));
@@ -2333,34 +2442,62 @@ void Ui::Channels(const DongleState& d) {
       const float x = p.x + (ch + 0.5f) * bw;
       dl->AddTriangleFilled(ImVec2(x, base + 2), ImVec2(x - 4, base + 9), ImVec2(x + 4, base + 9), U32(tc));
     }
-    for (int mhz = 0; mhz <= 80; mhz += 10) {
+    for (int mhz = 0; mhz <= 80; mhz += narrow ? 20 : 10) {
       char t[8];
       std::snprintf(t, sizeof t, "%d", 2400 + mhz);
-      dl->AddText(ImVec2(p.x + mhz * bw, base + 10), U32(kOff), t);
+      const float x = p.x + mhz * bw;
+      if (x + ImGui::CalcTextSize(t).x > p.x + w) continue;   // past the chart's end (the one beside it starts there)
+      dl->AddText(ImVec2(x, base + 10), U32(kOff), t);
     }
 
+    ImGui::PushID(id);
     ImGui::Dummy(ImVec2(w, h + ImGui::GetTextLineHeight()));
+    ImGui::PopID();
     if (ImGui::IsItemHovered()) {
       const float mx = ImGui::GetIO().MousePos.x - p.x;
       const int idx = std::clamp(int(mx / bw), 0, n - 1);
       std::string tip = std::to_string(2400 + idx) + " MHz";
-      if (d.scan[size_t(idx)] != 0xFF) {
+      if (peak[size_t(idx)] != 0xFF) {
         char buf[256];
-        if (d.scanPeakHold && size_t(idx) < d.scanAvg.size() && d.scanAvg[size_t(idx)] != 0xFF) {
-          const int bp = size_t(idx) < d.scanBusyPct.size() ? int(d.scanBusyPct[size_t(idx)]) : 0;
+        if (d.scanPeakHold && size_t(idx) < avgs.size() && avgs[size_t(idx)] != 0xFF) {
+          const int bp = size_t(idx) < busy.size() ? int(busy[size_t(idx)]) : 0;
           std::snprintf(buf, sizeof buf, TR("\nPeak: -%d dBm  |  Avg: -%d dBm  |  Busy: %d%%"),
-                        int(d.scan[size_t(idx)]), int(d.scanAvg[size_t(idx)]), bp);
+                        int(peak[size_t(idx)]), int(avgs[size_t(idx)]), bp);
         } else {
-          std::snprintf(buf, sizeof buf, TR("\nRF noise: -%d dBm"), int(d.scan[size_t(idx)]));
+          std::snprintf(buf, sizeof buf, TR("\nRF noise: -%d dBm"), int(peak[size_t(idx)]));
         }
         tip += buf;
       }
+      if (other && size_t(idx) < other->peak.size() && other->peak[size_t(idx)] != 0xFF) {
+        const bool useAvg = d.scanPeakHold && size_t(idx) < other->avg.size() && other->avg[size_t(idx)] != 0xFF;
+        tip += lh::i18n::Fmt(useAvg ? TR("\n%s: -%d dBm average") : TR("\n%s: -%d dBm"), otherName,
+                             int(useAvg ? other->avg[size_t(idx)] : other->peak[size_t(idx)]));
+      }
       ImGui::SetTooltip("%s", tip.c_str());
     }
+  };
+
+  // A dongle with an antenna switch scans on both antennas: the two side by side (the grades above take the worse).
+  const bool twoScans = d.haveAntenna && !d.scanAnt[0].peak.empty() && !d.scanAnt[1].peak.empty();
+  if (twoScans) {
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const float half = (ImGui::GetContentRegionAvail().x - gap) / 2;
+    for (int k = 0; k < 2; ++k) {
+      if (k) ImGui::SameLine(0, gap);
+      ImGui::BeginGroup();
+      ImGui::TextColored(AntennaColor(k), "%s", AntennaName(k));
+      const auto& sc = d.scanAnt[size_t(k)];
+      bandChart(k ? "##bandB" : "##bandA", sc.peak, sc.avg, sc.busyPct, half, &d.scanAnt[size_t(1 - k)], AntennaName(1 - k));
+      ImGui::EndGroup();
+    }
+  } else if (!d.scan.empty()) {
+    bandChart("##band", d.scan, d.scanAvg, d.scanBusyPct, ImGui::GetContentRegionAvail().x, nullptr, nullptr);
+  }
+  if (!d.scan.empty())
     ImGui::TextDisabled("%s", d.scanPeakHold
                                   ? TR("Solid: average, faded: peak")
                                   : TR("Blue: on, grey: paused, red: blocked"));
-  }
+  if (twoScans) ImGui::TextDisabled("%s", TR("Channel grades use the busier antenna"));
 }
 
 // ---- Repeater (firmware that answers cmd 0x3F) ----
