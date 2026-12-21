@@ -1,0 +1,32 @@
+{
+  "id": 100,
+  "display": "Doorman Dongle",
+  "product": "Dongle DD1",
+  "note": "Openhouse antenna-diversity receiver (UF2)",
+  "soc": "nrf52840",
+  "bootloader": "uf2",
+  "softdevice": false,
+  "led": {
+    "pin": "P0.06",
+    "active_low": true,
+    "rgb": [
+      "P1.03",
+      "P0.06",
+      "P1.06"
+    ],
+    "rgb_outputs": true
+  },
+  "rgb_scale": [30, 100, 100],
+  "antsw": {
+    "pin": "P1.02",
+    "a_high": true
+  },
+  "button": {
+    "pin": "P1.04",
+    "active_low": true,
+    "pull": "up"
+  },
+  "sync_pin": "P1.00",
+  "regout0": "3v3",
+  "pair_page": "0xEC000"
+}

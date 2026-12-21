@@ -287,7 +287,7 @@ and `doorman_link.py`. Older two-interface firmware isn't supported.
 | 0x14 | clear the crash record |
 | 0x20 | link on/off (0xFF = query) |
 | 0x21 | downlink `[slot][len][frame]` |
-| 0x22 | RSSI scan of 2400–2500 MHz (pauses the link) |
+| 0x22 | RSSI scan of 2400–2500 MHz (pauses the link) `[first][antenna]`: boards with an antenna switch take the antenna, 0 (absent) the default, 1 A, 2 B |
 | 0x23 | per-slot stats (15 u32) |
 | 0x24 | pair `[secs][slot+1]` |
 | 0x25 | slots `[first]`: 10 B per slot for slots first..first+5 (0 and 6): used, active, id x8. `d[60] = pairing \| (target+1) << 1`. The driver reads it every second: a slot whose id changes (re-paired to another device with no gap) is identified afresh |
@@ -341,6 +341,8 @@ mask][39 and 43 their net bases u32][52, 53 -dBm the main hears each repeater at
 repeater 20 B from 1+20k: net base u32, SREQ bytes 9-21 (device id x8, board, firmware u16, -dBm of the main,
 LED state), -dBm at the main, 0.1 s since its last SREQ u16. 1 `[first 0-4]`: 6 slots of 9 B: relayed, taken (u32), -dBm at the repeater. Totals; 0x23 counts an answer relayed in its own cycle as an answer |
 | 0x3F | role `[0/1, 0xFF reads][sat id 0-1][main net base u32]` -> `[role][sat id][main base u32][own net base u32][mask in use][role running][repeater mode on (0x0035+)][keep LED always on (0x0059+)]`. 1: a repeater of that main (kept in the pair page after the radio versions, applied at once; status 2 for an invalid base or its own). A repeater refuses 0x21 and 0x24. Firmware without repeaters: status 1 |
+| 0x70 | antenna diversity mode and tuning (boards with an antenna switch, the Doorman Dongle; elsewhere status 1). RAM only. See `dongle-fw.md`, Doorman Dongle |
+| 0x71 | antenna counters `[page][1: clear]`: per device slot, repeater, main, and the dongle (page 0xFF). See `dongle-fw.md`, Doorman Dongle |
 
 ## Device frames (uplink, inside RESP)
 

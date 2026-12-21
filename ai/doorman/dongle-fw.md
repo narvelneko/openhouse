@@ -163,3 +163,58 @@ ceiling ≈ 8 devices per dongle (needs `DML_SLOTS` and the USB split changed); 
 * Verified 2026-11-21: Pro Micro (sd) converted through UF2, two bank updates both ways, a bootloader
   flash of a different build won over the banks and a second one brought the first back; Kuroshin bank
   updates both ways; an update interrupted after the erase and half the writes left the old bank running.
+
+## Doorman Dongle (board 100, `doormandongle`) and antenna diversity
+
+* The board (`doorman/boards/doormandongle.json`, hardware in the doormandongle repo, `docs/FIRMWARE.md`): nRF52840 on
+  USB (VDDH), Adafruit UF2 bootloader without SoftDevice (board id `nRF52840-Doorman-v0.1`), so the `std` layout
+  and pairing page 0xEC000. REGOUT0 3.3 V (board field `"regout0": "3v3"`, set once like the PCA10059's 3.0 V). RGB
+  LED, common anode: R P1.03, G P0.06, B P1.06 (`rgb_scale` 30/100/100: its red is much brighter). Button P1.04 to
+  GND, internal pull-up: a short press wakes the light, 3-10 s opens pairing for 30 s (cyan while held, red past
+  10 s = nothing), cmd 0x02 byte 42 = 2 | pressed. Antenna switch PE4259, control P1.02: high (and hi-Z, a 100 k
+  pull-up) = antenna A (J2), low = B (J3). P1.02-P1.06 are low-frequency pins: standard drive, slow toggling only.
+  SYNC test pad P1.00 (defined, unused). It stays in this fork for now.
+* Everything is behind board-header switches (`BOARD_HAS_ANTSW`, `BOARD_HAS_BUTTON`, `BOARD_RGB_SCALE_*`,
+  `BOARD_REGOUT0_3V3`): every other board builds byte for byte as before.
+* Antenna diversity: the decisions are in `src/antsel.h` (pure C, no registers or globals; `doorman/test/antsel_test.c`
+  runs it on the host in `make -C doorman/test check`), the switch in `link.c` (`ant_set`). One `antsel_slot_t` per
+  partner: each device slot, each repeater (a main's NEEDs that want an SREP), the main (a repeater's cycles).
+  - Poll on the preferred antenna. After a miss the next poll goes to the other one (alternating while misses go on);
+    a retry that answered stays there `hold_n` (4) polls, since a fade lasts several polls. In a burst-fade model
+    (antsel_test 9) this loses 3.7 % against 8.2 % on one antenna (5.6 % without the hold).
+  - The preference moves only when the other antenna is clearly better: `loss_pct` (25) points less loss over ~64
+    polls each, or `hyst_db` (4) dB stronger smoothed RSSI (1/16 filter, `min_samples` 4) without being much lossier.
+  - Every `explore_n` (20) answered polls one goes to the other antenna; `fail_max` (3) misses there in a row back it
+    off to every `backoff_n` (200) polls (nothing connected to B) until it answers again; meanwhile a miss run tries
+    it every 4th poll.
+  - The pin changes only with the radio disabled: in `poll_one` before `txrx` or before timing mode 3 arms the
+    compare (the 40 us ramp-up covers the switch's ~1.5 us), and the answer is received on the POLL's antenna. The
+    re-poll of cmd 0x2F is a retry, so it goes out on the other antenna (counted on 0x71 page 0xFF). JOIN beacons and
+    the join-channel listens (dongles in step, an idle main looking for a busy one) take A and B in turn, each on
+    its own toggle (`antsel_turn`): one shared toggle put every beacon of a leader (1 beacon + 3 listens a sync
+    period) on one antenna, and a rank-1 follower's listens on one and its beacons on the other. A repeater
+    changes antenna only where it restarts its receiver (`sv_rx_start`: after the NEED / SREP or where it coasts into
+    the next cycle), treats each such listen as an exchange with its main (answered when a POLL or NEED of the main
+    came), and while searching alternates every 50 ms.
+  - Costs: +2.0 KB code, +8 B data, +0.67 KB RAM (`doorman_dongle_doormandongle_a.elf`: text 46918, data 204,
+    bss 95848). Mode and tuning are RAM only: auto after every start.
+* Commands (boards with a switch; on others status 1 as unknown commands, the cases are compiled out):
+  - 0x70 `[set][flags][mode][hyst_db][explore_n][backoff_n][fail_max][loss_pct][min_samples][hold_n]`: bit k of
+    set writes field k (byte 4 + k), flags bit 0 restores the defaults first; `0 0` only reads. mode 0 auto, 1 A only,
+    2 B only (the A/B test of the doormandongle repo's `docs/ANTENNAS.md` §6). Status 2 (nothing changed) for mode > 2,
+    hyst_db > 40, loss_pct 0 or > 100, min_samples 0. Reply `[1][the 8 fields][antenna now 0 A / 1 B][DML_SLOTS]
+    [the 8 defaults]`.
+  - 0x71 `[page][1: clear its counters after this read]`: page 0-9 a device slot, 0x80 + id a repeater, 0xFE the
+    main (on a repeater): `[page][pref][last][miss run][other's miss run][polls on pref since the other]` then u32
+    polls A @6, answers A @10, polls B @14, answers B @18; u16 -dBm x16 A @22, B @24 (0: none); RSSI samples A @26,
+    B @27; age (polls since it answered, 255 long ago) A @28, B @29; u16 loss (4096 = all) A @30, B @32; u16
+    preference changes @34; u32 retries on the other antenna @36, answered @40; polls still held @44; why the last
+    pick @45 (0 preferred, 1 retry, 2 explore, 3 forced, 4 held). Page 0xFF: `[0xFF][mode][antenna now][role]`, u32
+    JOIN beacons on A @4, on B @8, answered on A @12, on B @16, re-polls on the other antenna @20, answered @24, the
+    last scan's antenna @28; clearing it clears every page.
+  - 0x22 `[first][antenna]`: the RSSI scan on 0 the default (A, or a forced mode's), 1 A, 2 B. Older hosts send
+    nothing there (0).
+  - `dongle.py ant [auto|a|b] [hyst=N explore=N backoff=N fails=N loss=N samples=N hold=N] [defaults]`,
+    `dongle.py antstats [SECS] [clear]`, `dongle.py scan [a|b]`.
+* For the ANTENNAS.md §6 test: `antstats 0 clear`, then per mode (`ant a`, `ant b`, `ant auto`) a fixed time and an
+  `antstats` read: per device, polls/answers and RSSI on each antenna.

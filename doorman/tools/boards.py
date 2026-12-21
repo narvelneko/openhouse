@@ -23,8 +23,19 @@ build/doorman_dongle_<name>*, its zip <name>.zip):
   led         {"pin": "P0.06", "active_low": true}, or left out: a board whose LED isn't known drives no pin.
               "rgb": ["P0.08", "P1.09", "P0.12"] adds an RGB LED (red, green, blue; same active_low): it shows
               the status and the plain LED stays off
+              "rgb_outputs": true: the firmware makes the RGB pins GPIO outputs (off) before the PWM takes them,
+              for a bootloader that hands every pin over in its reset state (Adafruit's board_teardown):
+              the PWM drives only a pin configured as an output. Left out: the pins as the bootloader left them
   fem         {"ctx": "P0.24", "crx": "P0.22", "txpower": "Neg4dBm"}: a SKY66112-style front-end amplifier
-  regout0_3v0 sets the GPIO supply to 3.0 V once (UICR REGOUT0), for a board running off VDDH
+  regout0     "3v0" | "3v3": sets the GPIO supply (UICR REGOUT0) once, for a board running off VDDH whose blank
+              chip would give it 1.8 V. The older "regout0_3v0": true still means "3v0" (not both)
+  rgb_scale   [r, g, b], percent 1-100 of each RGB channel's brightness: colour balance for an LED whose red is
+              far brighter than its green and blue. Left out: 100 each
+  antsw       {"pin": "P1.02", "a_high": true}: an antenna switch (PE4259-style SPDT, one control pin) choosing
+              between two antennas; a_high: the pin high selects antenna A, the default the firmware starts on
+  button      {"pin": "P1.04", "active_low": true, "pull": "up"}: a user button (not a reset); pull: up | down |
+              none, the internal pull resistor the firmware enables
+  sync_pin    "P1.00": a debug pin the firmware may pulse at timestamps, for a scope
   pair_page   the flash page that keeps pairings
   kind        dongle (default) | index_radio | nekovr_radio | check (built in CI, never shipped)
   dfu_by_pads its bootloader only starts from its pads
@@ -83,6 +94,31 @@ def pin(b, text, what):
     return int(m.group(1)), int(m.group(2))
 
 
+def fields(b, obj, what, keys):
+    """A board file's object entry: a dict with only the keys given (key -> required)."""
+    if not isinstance(obj, dict):
+        sys.exit(f'boards: {b["name"]}.json: {what} is an object, like {{"pin": "P1.02", ...}}')
+    for k in obj:
+        if k not in keys:
+            sys.exit(f'boards: {b["name"]}.json: {what} has no {k!r} (it takes {", ".join(keys)})')
+    for k, required in keys.items():
+        if required and k not in obj:
+            sys.exit(f'boards: {b["name"]}.json: {what} needs {k!r}')
+    return obj
+
+
+def regout0(b):
+    """The GPIO supply the board sets: None (left as it is), "3v0" or "3v3"."""
+    v = b.get('regout0')
+    if v is not None and b.get('regout0_3v0') is not None:
+        sys.exit(f'boards: {b["name"]}.json: "regout0" or the older "regout0_3v0", not both')
+    if v is None:
+        return '3v0' if b.get('regout0_3v0') else None
+    if v not in ('3v0', '3v3'):
+        sys.exit(f'boards: {b["name"]}.json: regout0 {v!r} is "3v0" or "3v3"')
+    return v
+
+
 def board(name):
     for b in load():
         if b['name'] == name:
@@ -126,6 +162,11 @@ def header(b):
         for c, p in zip('RGB', rgb):
             port, n = pin(b, p, 'led rgb')
             lines.append(f'#define BOARD_RGB_{c}_PIN {port * 32 + n}')
+        outs = led.get('rgb_outputs')
+        if outs is not None:   # only when given: a board without it builds exactly as before
+            if not isinstance(outs, bool):
+                sys.exit(f'boards: {b["name"]}.json: led rgb_outputs is true or false')
+            lines.append(f'#define BOARD_RGB_OUTPUTS {int(outs)}')
     lines.append(f'#define BOARD_HAS_WS2812_SPI {int(ws is not None)}')
     if ws is not None:
         mosi, sck = pin(b, ws['mosi'], 'ws2812 mosi'), pin(b, ws['sck'], 'ws2812 sck')
@@ -136,7 +177,44 @@ def header(b):
         ctx, crx = pin(b, fem['ctx'], 'fem ctx'), pin(b, fem['crx'], 'fem crx')
         lines += [f'#define BOARD_FEM_CTX_PIN {ctx[0] * 32 + ctx[1]}', f'#define BOARD_FEM_CRX_PIN {crx[0] * 32 + crx[1]}']
     lines.append(f'#define BOARD_RADIO_TXPOWER RADIO_TXPOWER_TXPOWER_{(fem or {}).get("txpower", "Pos8dBm")}')
-    lines.append(f'#define BOARD_REGOUT0_3V0 {int(bool(b.get("regout0_3v0")))}')
+    scale = b.get('rgb_scale')
+    if scale is not None:   # only when given: a board without it builds exactly as before
+        if rgb is None:
+            sys.exit(f'boards: {b["name"]}.json: rgb_scale is for an RGB LED (led rgb)')
+        if (not isinstance(scale, list) or len(scale) != 3
+                or not all(isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 100 for v in scale)):
+            sys.exit(f'boards: {b["name"]}.json: rgb_scale takes 3 percentages 1-100 (red, green, blue)')
+        lines += [f'#define BOARD_RGB_SCALE_{c} {v}' for c, v in zip('RGB', scale)]
+    vout = regout0(b)
+    lines.append(f'#define BOARD_REGOUT0_3V0 {int(vout == "3v0")}')
+    lines.append(f'#define BOARD_REGOUT0_3V3 {int(vout == "3v3")}')
+    antsw = b.get('antsw')
+    lines.append(f'#define BOARD_HAS_ANTSW {int(antsw is not None)}')
+    if antsw is not None:
+        fields(b, antsw, 'antsw', {'pin': True, 'a_high': True})
+        if not isinstance(antsw['a_high'], bool):
+            sys.exit(f'boards: {b["name"]}.json: antsw a_high is true or false')
+        port, n = pin(b, antsw['pin'], 'antsw pin')
+        lines += [f'#define BOARD_ANTSW_PORT {port}', f'#define BOARD_ANTSW_PIN {n}',
+                  f'#define BOARD_ANTSW_A_HIGH {int(antsw["a_high"])}']
+    button = b.get('button')
+    lines.append(f'#define BOARD_HAS_BUTTON {int(button is not None)}')
+    if button is not None:
+        fields(b, button, 'button', {'pin': True, 'active_low': True, 'pull': False})
+        if not isinstance(button['active_low'], bool):
+            sys.exit(f'boards: {b["name"]}.json: button active_low is true or false')
+        pull = {'up': 'Pullup', 'down': 'Pulldown', 'none': 'Disabled'}.get(button.get('pull', 'none'))
+        if pull is None:
+            sys.exit(f'boards: {b["name"]}.json: button pull {button["pull"]!r} is "up", "down" or "none"')
+        port, n = pin(b, button['pin'], 'button pin')
+        lines += [f'#define BOARD_BUTTON_PORT {port}', f'#define BOARD_BUTTON_PIN {n}',
+                  f'#define BOARD_BUTTON_ACTIVE_LOW {int(button["active_low"])}',
+                  f'#define BOARD_BUTTON_PULL GPIO_PIN_CNF_PULL_{pull}']   # the PIN_CNF PULL field's value
+    sync = b.get('sync_pin')                  # (not 'sync': that one marks a synced NekoVR radio)
+    lines.append(f'#define BOARD_HAS_SYNC {int(sync is not None)}')
+    if sync is not None:
+        port, n = pin(b, sync, 'sync_pin')
+        lines += [f'#define BOARD_SYNC_PORT {port}', f'#define BOARD_SYNC_PIN {n}']
     return '\n'.join(lines) + '\n'
 
 

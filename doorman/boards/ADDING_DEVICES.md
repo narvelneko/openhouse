@@ -20,7 +20,12 @@ need a second file for that build too, like [generic840_sd.json](generic840_sd.j
 - `softdevice`: `true` if the bootloader keeps a SoftDevice
 - `led`: `{"pin": "PIN_NUMBER", "active_low": ACTIVE_LOW}` PIN_NUMBER is the pin number of the LED, denoted as P0.06 for example. And ACTIVE_LOW is to set it as active low. if set to false, it will be active high. Optional `"rgb": ["R", "G", "B"]` adds a 3-pin RGB LED, or `"ws2812_spi": {"mosi": "P1.09", "sck": "P0.02"}` drives a single WS2812B LED over SPIM2. Don't define it if the board doesn't have an LED
 - `fem`: only for boards with a front-end amplifier, like the Holyiot. `ctx` and `crx` pins and the adio's `txpower`. Don't define it if your dongle doesn't have it
-- `regout0_3v0`: `true` if the board runs straight off USB and its LED is dim (like the PCA10059)
+- `regout0`: `"3v0"` or `"3v3"` if the board runs straight off USB (VDDH): a blank chip gives its GPIOs 1.8 V, so its LED is dim (like the PCA10059). The firmware sets it once, on a chip where nothing set it yet. The older `"regout0_3v0": true` is the same as `"3v0"` (use one or the other)
+- `led` `rgb_outputs`: optional `true` with `rgb`: the firmware sets the RGB pins as outputs (off) before the PWM takes them. Use it when the bootloader puts every pin back to its reset state before starting the app (Adafruit's UF2 bootloader does), because the PWM only drives a pin configured as an output. Leave it out and the pins stay as the bootloader left them
+- `rgb_scale`: optional `[R, G, B]`, each channel's brightness in percent (1-100), to balance an RGB LED whose red is much brighter than its green and blue. Leave it out for full brightness
+- `antsw`: only for boards with an antenna switch (two antennas, one control pin): `{"pin": "P1.02", "a_high": true}`. `a_high`: the pin high selects antenna A, which the firmware drives at startup. The link then picks the antenna per device, per exchange (antenna diversity: `dongle-fw/src/antsel.h`, cmds 0x70 / 0x71, `ai/doorman/dongle-fw.md`).
+- `button`: only for boards with a user button (not the reset): `{"pin": "P1.04", "active_low": true, "pull": "up"}`. `pull` (`up`, `down` or `none`) is the internal pull resistor to enable; `up` for a switch to GND with no resistor on the board
+- `sync_pin`: optional debug pin for a scope, like `"P1.00"`: the firmware may pulse it at timestamps
 - `pair_page`: where pairings are kept. It has to be below the bootloader. Copy it from the example
 - `dfu_by_pads`: `true` if the bootloader can only be entered from pads on the board (like the Kuroshin)
 - `slimevr_board`: optional exact `CONFIG_BOARD` name reported by SlimeVR nRF Receiver's `info` console command (used by `openhouse-installer` for auto-detection)

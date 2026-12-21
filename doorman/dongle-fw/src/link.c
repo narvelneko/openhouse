@@ -27,6 +27,9 @@
 #include "dongle.h"
 #include "banks.h"
 #include "ohauth.h"                 /* link keys: ai/doorman/link-keys.md */
+#if BOARD_HAS_ANTSW
+#include "antsel.h"
+#endif
 
 extern volatile uint32_t ms_ticks;
 /* Code size (the image has to fit the SoftDevice boot stub, ld/stub_sd.ld):
@@ -702,6 +705,40 @@ static void fem_turnaround_disarm(void) {}
 #define RADIO_TXPOWER BOARD_RADIO_TXPOWER
 #endif
 
+/* ---------------- antenna diversity (the board's "antsw": the Doorman Dongle's PE4259 on P1.02) ----------------
+   Two antennas, one switch pin, no amplifier: the level picks antenna A or B (BOARD_ANTSW_A_HIGH: high is A), and
+   the switch settles in ~1.5 us. It's set while the radio is disabled, before the TXEN or RXEN of an exchange (or
+   before the compare that starts one is armed, timing mode 3): the 40 us ramp-up covers the settling, and the POLL
+   and its answer use the same antenna. It never changes while the radio receives. main() drives it to A first.
+   The choices are antsel.h's (pure, also built on the host): per device slot and per repeater on a main, for the
+   main on a repeater. Exchanges nobody answers to an antenna (JOIN beacons, listening on the join channel) take
+   the two in turn, beacons and listens each on their own. Mode and tuning are RAM only (cmd 0x70), like the
+   timing modes: auto at every start. */
+#if BOARD_HAS_ANTSW
+#define ANT_GPIO (BOARD_ANTSW_PORT ? NRF_P1 : NRF_P0)
+static antsel_params_t ant_p = ANTSEL_PARAMS_DEFAULT;
+static const antsel_params_t ant_p_def = ANTSEL_PARAMS_DEFAULT;
+static antsel_slot_t ant_sl[DML_SLOTS];        /* device slots (main) */
+static antsel_slot_t ant_rep[DML_SAT_MAX];     /* repeaters, for their NEEDs (main) */
+static antsel_slot_t ant_main;                 /* the main, for its cycles (repeater) */
+static uint8_t ant_cur;                        /* the antenna the pin selects now (main(): A) */
+static uint8_t ant_beacon_tog, ant_listen_tog; /* join channel: the antenna its beacons, its listens used last */
+static uint8_t ant_scan, ant_scan_used;        /* cmd 0x22's antenna byte; the antenna the last scan used */
+static uint32_t ant_beacons[2], ant_join_heard[2], ant_repoll_alt, ant_repoll_alt_ok;
+/* Only ever called with the radio disabled. */
+static void ant_set(uint8_t a)
+{
+  if (a == ant_cur) return;
+  ant_cur = a;
+  if ((a == ANTSEL_A) == (BOARD_ANTSW_A_HIGH != 0)) ANT_GPIO->OUTSET = 1u << BOARD_ANTSW_PIN;
+  else ANT_GPIO->OUTCLR = 1u << BOARD_ANTSW_PIN;
+}
+/* The join channel's antenna: a forced mode's, else the two in turn (a device joining may only hear one), the
+   beacons and the listens each on their own (antsel_turn): a dongle in step beacons once and listens 0-3 times a
+   SYNC_EVERY period, so one toggle for both would put every beacon (or every listen) on the same antenna. */
+static uint8_t ant_join(uint8_t *tog) { return antsel_turn(&ant_p, tog); }
+#endif
+
 /* ---------------- radio primitives ---------------- */
 #define PPI_LAUNCH 1                   /* TIMER3 COMPARE[1] -> TXEN; fork: amplifier to TX (Holyiot) */
 #define PPI_TURN   2                   /* RADIO DISABLED -> RXEN; fork: disables group 0 (fires once) */
@@ -881,9 +918,15 @@ static int poll_end(slot_t *s, uint8_t i, const uint8_t *b, int n, int hop)
     if (hop >= 0) chs[hop].lost++;
     if (s->active && ms_ticks - s->last_resp_ms > 1000) s->active = 0;
     if (s->g_miss < 0xFFFF) s->g_miss++;
+#if BOARD_HAS_ANTSW
+    antsel_done(&ant_sl[i], &ant_p, 0, 0);                  /* (a CRC error too: nothing usable came) */
+#endif
     return 0;
   }
   if (hop < 0) ghost_ok++;
+#if BOARD_HAS_ANTSW
+  antsel_done(&ant_sl[i], &ant_p, 1, (uint8_t)NRF_RADIO->RSSISAMPLE);
+#endif
   answer_take(s, i, r, n, (uint8_t)NRF_RADIO->RSSISAMPLE, 1);
   return 1;
 }
@@ -1102,6 +1145,12 @@ static int poll_slot_hw(slot_t *s, uint8_t i, uint8_t ch, uint32_t target, int t
 static __attribute__((noinline)) int poll_one(uint8_t i, uint8_t ch, uint32_t t, int timed, uint32_t next_t)
 {
   slot_t *s = &sl[i]; KEEP_PTR(s);
+#if BOARD_HAS_ANTSW
+  /* The last exchange is over (the radio is disabled), this one isn't armed yet: TXEN, by software or by the
+     compare, comes after the switch has settled. A retry after a miss (the re-poll of cmd 0x2F too) goes out on
+     the other antenna. */
+  ant_set(antsel_pick(&ant_sl[i], &ant_p));
+#endif
   return tmode == 3 ? poll_slot_hw(s, i, ch, t, timed, next_t) : poll_slot(s, i, ch, t);
 }
 
@@ -1246,6 +1295,9 @@ static void slot_reset(uint8_t i)
   s->au_have = 0; s->au_on = 0; s->au_dev_keyed = 0; s->au_kx = 0; s->au_n_due = 0;   /* a new session */
   s->au_ctr = 0; s->au_bctr = 0; s->au_w_end = 0; s->au_pend = 0; s->au_proved = 0; s->au_wait = 0;
   rebase_slots &= (uint16_t)~(1u << i);
+#if BOARD_HAS_ANTSW
+  antsel_reset(&ant_sl[i]);                                 /* maybe somewhere else now: learnt afresh */
+#endif
   s->active = 1; s->last_resp_ms = ms_ticks;               /* poll it right away */
 }
 static uint32_t t_c;                                       /* current cycle start */
@@ -1400,6 +1452,9 @@ static void sy_listen(uint32_t until, int service, int stop_on_root)
 {
   const uint32_t heard = sy_hits0();
   radio_off();
+#if BOARD_HAS_ANTSW
+  ant_set(ant_join(&ant_listen_tog));
+#endif
   NRF_RADIO->FREQUENCY = DML_JOIN_CHANNEL;
   NRF_RADIO->BASE0 = DML_JOIN_BASE; NRF_RADIO->PREFIX0 = DML_JOIN_PREFIX; NRF_RADIO->RXADDRESSES = 1;
   NRF_RADIO->PACKETPTR = (uint32_t)pkt_rx;
@@ -1563,8 +1618,14 @@ static void join_beacon(int timed)
   p[31] = sy_mode == SY_LEAD ? sy_next_slot8 : 0; p[32] = sy_mode == SY_LEAD ? sy_next_n : 0; p[33] = sy_d;
   p[34] = sy_need_r8; p[35] = sy_mode == SY_LEAD ? sy_next_r8 : 0;
   pkt_tx[0] = DML_JOIN_LEN_S;
+#if BOARD_HAS_ANTSW
+  const uint8_t ja = ant_join(&ant_beacon_tog); ant_set(ja); ant_beacons[ja]++;   /* the JREQ / SREQ answer comes on it too */
+#endif
   const struct join_timing timing = { sy_tail, slot_start };
   int n = txrx(DML_JOIN_CHANNEL, DML_JOIN_BASE, DML_JOIN_PREFIX, 400, timed ? &timing : NULL);
+#if BOARD_HAS_ANTSW
+  if (n > 0) ant_join_heard[ja]++;
+#endif
   if (sy_my_beacon) {                                       /* measured lateness, also the byte for legacy JOINs */
     const int32_t d = (int32_t)(txrx_ta - TX_ADDR_US - sy_tail);
     sy_d = (uint8_t)(d < 0 ? 0 : d > 255 ? 255 : d);
@@ -2033,11 +2094,26 @@ static uint16_t need_one(uint8_t sid, uint16_t want, uint16_t listen, uint32_t t
   if (cmd) { p[k++] = rc_seq; p[k++] = rc_len; memcpy(p + k, rc_buf, rc_len); k += rc_len; }
   hx_buf[0] = (uint8_t)len;
   if (want) st->asks++;
+#if BOARD_HAS_ANTSW
+  /* Each repeater as a partner of its own: a NEED that wants an SREP is an exchange to learn from; one that
+     wants none goes out on the repeater's preferred antenna. */
+  antsel_slot_t *as = &ant_rep[sid];
+  ant_set(want || cmd ? antsel_pick(as, &ant_p) : antsel_pref(as, &ant_p));
+#endif
   const int n = hx_txrx(cur_ch, DML_SAT_BASE(net_base), (uint8_t)(DML_SAT_PREFIX + sid), target, 1, t_next,
                         want || cmd ? SAT_WAIT_US : 30u, 0);   /* nothing wanted: no reply, wait 30 us past the end */
   if (!want && !cmd) return 0;
   const uint8_t *r = hx_buf + 1;
-  if (n < DML_SREP_HDR || r[0] != DML_SREP || r[1] != sid || r[2] != cycle) { if (st->quiet < 0xFFFF) st->quiet++; return 0; }
+  if (n < DML_SREP_HDR || r[0] != DML_SREP || r[1] != sid || r[2] != cycle) {
+#if BOARD_HAS_ANTSW
+    antsel_done(as, &ant_p, 0, 0);
+#endif
+    if (st->quiet < 0xFFFF) st->quiet++;
+    return 0;
+  }
+#if BOARD_HAS_ANTSW
+  antsel_done(as, &ant_p, 1, (uint8_t)NRF_RADIO->RSSISAMPLE);
+#endif
   st->quiet = 0; st->sreps++; st->last_ms = ms_ticks; sat_rssi_add(sid, (uint8_t)NRF_RADIO->RSSISAMPLE);
   want &= wanted;                                          /* the probe only checks presence */
   const uint16_t heard = (uint16_t)(r[3] | r[4] << 8);
@@ -2201,8 +2277,35 @@ static void sv_main_heard(const uint8_t *p, int n, uint8_t rssi)
   sv_mains[e].reps = n >= DML_JOIN_LEN + 2 ? p[22] : 0xFF;
   if (n >= DML_JOIN_LEN + 2 && (p[22] & 0x40)) auto_busy_ms = ms_ticks;   /* a main with devices: not alone */
 }
+#if BOARD_HAS_ANTSW
+/* A repeater's antenna: the one its main is heard best on. It changes only where the receiver is started again
+   (sv_rx_start: the radio is disabled), which a following repeater does once a cycle, after the NEED (or its SREP)
+   or where it coasts into the next cycle. Each such listen is one exchange with the main for antsel.h: answered
+   when a POLL or NEED of the main was heard in it, with that packet's RSSI; a listen without one is retried on the
+   other antenna. While searching (the join channel), the two in turn: sat_poll restarts the receiver every
+   SV_ANT_SEARCH_MS (2-3 of the main's beacons) when nothing else did. The SREP, SREQ and SBYE go out on the
+   antenna the packet they answer came in on. */
+#define SV_ANT_SEARCH_MS 50u
+static GRP_R uint8_t sv_ant_open, sv_ant_heard, sv_ant_rssi;   /* a listen counted; the main heard in it, -dBm */
+static GRP_R uint32_t sv_ant_ms;                                /* when the receiver last started */
+static void sv_ant_next(void)
+{
+  uint8_t a;
+  if (sv_search) { sv_ant_open = 0; a = ant_join(&ant_listen_tog); }
+  else {
+    if (sv_ant_open) antsel_done(&ant_main, &ant_p, sv_ant_heard, sv_ant_rssi);
+    a = antsel_pick(&ant_main, &ant_p); sv_ant_open = 1;
+  }
+  sv_ant_heard = 0; sv_ant_ms = ms_ticks;
+  ant_set(a);
+}
+static void sv_ant_main(uint8_t rssi) { sv_ant_heard = 1; sv_ant_rssi = rssi; }
+#endif
 static void sv_rx_start(void)
 {
+#if BOARD_HAS_ANTSW
+  sv_ant_next();                                            /* (the radio is disabled: see sv_ant_next) */
+#endif
   NRF_RADIO->SHORTS = 0;
   uint32_t pw[2] = { DML_JOIN_PREFIX, 0 }, base = DML_JOIN_BASE, rxa = 1;   /* PREFIX0 and 1: logical addresses 0-7 */
   uint8_t ch = DML_JOIN_CHANNEL;
@@ -2250,6 +2353,9 @@ static GRP_R struct { uint32_t t; uint8_t cyc, per50; } sv_lp[DML_SLOTS];
 static void sv_poll_heard(uint8_t k, uint8_t cyc, uint16_t nm, uint8_t per50, uint8_t rssi, uint32_t ta)
 {
   sv_heard_ms = ms_ticks; sv_rssi(&sv_mrssi16, rssi);
+#if BOARD_HAS_ANTSW
+  sv_ant_main(rssi);
+#endif
   const uint32_t est = per50 * 50u + 25u;                  /* mid-step: the main rounds down */
   if (cyc != sv_cyc) {                                      /* another cycle on our channel: follow it */
     for (int i = 0; i < DML_SLOTS; i++) kept[i][0].valid = kept[i][1].valid = 0;   /* the kept RESPs are another cycle's */
@@ -2279,6 +2385,9 @@ static const kept_t *kept_of(int i, uint8_t cyc)
 static int sv_need(const uint8_t *p, int n, uint8_t rssi, uint32_t ta)
 {
   sv_needs++; sv_heard_ms = ms_ticks; sv_need_ms = ms_ticks; sv_rssi(&sv_mrssi16, rssi);
+#if BOARD_HAS_ANTSW
+  sv_ant_main(rssi);
+#endif
   const uint16_t want = (uint16_t)(p[10] | p[11] << 8);
   const uint8_t cap = p[12] > DML_MAXLEN ? DML_MAXLEN : p[12];   /* no more than sr_tx holds */
   int armed = 0;
@@ -2511,6 +2620,10 @@ static void sat_poll(void)
       if (o && lo >= lc + 10) { sv_mbase = 0; sv_want = o; sv_search = 1; sv_retune(); }
     }
   }
+#if BOARD_HAS_ANTSW
+  /* searching: the other antenna for a while (sv_ant_next), unless a mode forces one */
+  if (sp_phase == SP_RX && sv_search && ant_p.mode == ANTSEL_AUTO && ms_ticks - sv_ant_ms >= SV_ANT_SEARCH_MS) sv_retune();
+#endif
   if (sp_phase == SP_RX && !sv_search) {
     if (ms_ticks - sv_heard_ms > 1000) { sv_search = 1; sv_retune(); }
     /* just before the next start (its ADDRESS: +64) */
@@ -2546,6 +2659,17 @@ uint32_t link_led_state(void)
   return connected;
 }
 int link_pairing(void) { return ms_ticks < pairing_until_ms; }
+#if BOARD_HAS_BUTTON
+/* The board's button (main.c): pairing opened as the host's pair command (0x24) opens it with no slot and no "any",
+   so the first device in pairing mode goes to the first free slot. A repeater never opens a network: 0. */
+int link_pair_open(uint8_t secs)
+{
+  if (pairs.r.role) return 0;
+  pairing_until_ms = ms_ticks + 1000u * secs;
+  pair_target = 0xFF; pair_any = 0;
+  return 1;
+}
+#endif
 
 /* ---------------- main-loop entry points ---------------- */
 void link_init(void)
@@ -2595,12 +2719,20 @@ void link_init(void)
   NRF_PPI->CHENSET = 1u << PPI_ADDR | 1u << PPI_TXRDY | 1u << PPI_ENDCNT;
   pairs_load(); sat_on = pairs.r.sat_mask;
   for (int i = 0; i < DML_SLOTS; i++) { sl[i].last_seq = 7; sl[i].dseq = 0; sl[i].lat_state = 0xFF; sl[i].tst_state = 0xFF; sl[i].tst_mask = 0xFF; }
+#if BOARD_HAS_ANTSW
+  for (int i = 0; i < DML_SLOTS; i++) antsel_reset(&ant_sl[i]);   /* (pref A: zeroed) */
+  for (int k = 0; k < DML_SAT_MAX; k++) antsel_reset(&ant_rep[k]);
+  antsel_reset(&ant_main);
+#endif
 }
 
 /* A main with no devices: listens on the join channel for a JOIN from another main that has some. */
 static int hear_busy_main(uint32_t us)
 {
   radio_off();
+#if BOARD_HAS_ANTSW
+  ant_set(ant_join(&ant_listen_tog));
+#endif
   NRF_RADIO->FREQUENCY = DML_JOIN_CHANNEL;
   NRF_RADIO->BASE0 = DML_JOIN_BASE; NRF_RADIO->PREFIX0 = DML_JOIN_PREFIX; NRF_RADIO->RXADDRESSES = 1;
   NRF_RADIO->PACKETPTR = (uint32_t)pkt_rx;
@@ -3064,7 +3196,15 @@ void link_poll(void)
       const uint32_t tr = us_now();
       if ((int32_t)(t_c + period_us - (tr + slot_us)) < 0) break;
       repolls++;
+#if BOARD_HAS_ANTSW
+      {                                                     /* on the other antenna (antsel.h rule 2), mostly */
+        const int ok = poll_one(i, cur_ch, tr, 0, 0);
+        repolls_ok += (uint32_t)ok;
+        if (ant_sl[i].why == ANTSEL_WHY_RETRY) { ant_repoll_alt++; ant_repoll_alt_ok += (uint32_t)ok; }
+      }
+#else
       if (poll_one(i, cur_ch, tr, 0, 0)) repolls_ok++;
+#endif
       if ((rebase_slots & (1u << i)) && (!hw || NRF_RADIO->EVENTS_TXREADY))
         rebase_slots &= (uint16_t)~(1u << i);
     }
@@ -3145,8 +3285,20 @@ int link_stream_pop(uint8_t *rep, int itf)
 
 static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static void put16_(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
+#if BOARD_HAS_ANTSW
+/* cmd 0x71: one partner's antenna state and counters, from byte 1 (byte 0 is the page). */
+static void ant_page(uint8_t *d, const antsel_slot_t *a)
+{
+  d[1] = a->pref; d[2] = a->last; d[3] = a->miss_run; d[4] = a->other_fail; d[5] = a->since_other;
+  put32(d + 6, a->polls[0]); put32(d + 10, a->answers[0]); put32(d + 14, a->polls[1]); put32(d + 18, a->answers[1]);
+  put16_(d + 22, a->rssi16[0]); put16_(d + 24, a->rssi16[1]); d[26] = a->samples[0]; d[27] = a->samples[1];
+  d[28] = a->age[0]; d[29] = a->age[1]; put16_(d + 30, a->loss[0]); put16_(d + 32, a->loss[1]);
+  put16_(d + 34, a->switches); put32(d + 36, a->retries); put32(d + 40, a->retries_ok);
+  d[44] = a->hold; d[45] = a->why;
+}
+#endif
 
-int link_cmd(const uint8_t *in, uint8_t *d, uint8_t *st)    /* 0x20..0x3F, 0x43, 0x44, 0x46..0x49; d = 61 bytes */
+int link_cmd(const uint8_t *in, uint8_t *d, uint8_t *st)    /* 0x20..0x3F, 0x43, 0x44, 0x46..0x4A, 0x70, 0x71; d = 61 bytes */
 {
   STALL_MARK(SM_LINKCMD);
   uint8_t i = in[2] < DML_SLOTS ? in[2] : 0;
@@ -3295,6 +3447,54 @@ int link_cmd(const uint8_t *in, uint8_t *d, uint8_t *st)    /* 0x20..0x3F, 0x43,
     put32(d + 34, sy_trims);                                /* cycles that polled only sy_n of its devices */
     return 1;
   }
+#if BOARD_HAS_ANTSW
+  /* Antenna diversity (boards with an antenna switch; on others both are unknown commands, status 1). RAM only.
+     0x70 [set][flags][mode][hyst_db][explore_n][backoff_n][fail_max][loss_pct][min_samples][hold_n] (antsel_params_t,
+     antsel.h): bit k of set writes field k (byte 4 + k); flags bit 0 first puts every field back to its default.
+     set 0, flags 0 only reads. mode 0 auto, 1 A only, 2 B only; hyst_db <= 40; loss_pct 1-100; min_samples >= 1
+     (else status 2, nothing changed). -> [1: has a switch][the 8 fields][antenna selected now: 0 A, 1 B][DML_SLOTS]
+     [the 8 defaults] */
+  case 0x70: {
+    const antsel_params_t *b = (in[3] & 1) ? &ant_p_def : &ant_p;
+    uint8_t v[8] = { b->mode, b->hyst_db, b->explore_n, b->backoff_n, b->fail_max, b->loss_pct, b->min_samples, b->hold_n };
+    for (int k = 0; k < 8; k++) if ((in[2] >> k) & 1) v[k] = in[4 + k];
+    if (v[0] > ANTSEL_ONLY_B || v[1] > 40 || !v[5] || v[5] > 100 || !v[6]) { *st = 2; return 1; }
+    ant_p.mode = v[0]; ant_p.hyst_db = v[1]; ant_p.explore_n = v[2]; ant_p.backoff_n = v[3];
+    ant_p.fail_max = v[4]; ant_p.loss_pct = v[5]; ant_p.min_samples = v[6]; ant_p.hold_n = v[7];
+    const antsel_params_t *df = &ant_p_def;
+    const uint8_t dv[8] = { df->mode, df->hyst_db, df->explore_n, df->backoff_n, df->fail_max, df->loss_pct, df->min_samples, df->hold_n };
+    d[0] = 1; memcpy(d + 1, v, 8); d[9] = ant_cur; d[10] = DML_SLOTS; memcpy(d + 11, dv, 8);
+    return 1;
+  }
+  /* 0x71 [page][1: clear its counters after this read]: page 0-9 a device slot, 0x80 + id a repeater (on a main),
+     0xFE the main (on a repeater), each as ant_page: [page][pref][last][misses in a row][other's misses in a row]
+     [polls on pref since the other][polls A u32 @6][answers A u32 @10][polls B u32 @14][answers B u32 @18]
+     [-dBm x16 A u16 @22][B u16 @24][RSSI samples A @26][B @27][age A @28][B @29][loss A u16 @30][B u16 @32, 4096 =
+     all lost][preference changes u16 @34][retries on the other antenna u32 @36][answered u32 @40][polls still held
+     there @44][why the last pick @45: antsel.h ANTSEL_WHY_*]. Page 0xFF the
+     dongle: [0xFF][mode][antenna now][role running][JOIN beacons on A u32 @4][on B u32 @8][answered on A u32 @12]
+     [on B u32 @16][re-polls (0x2F) on the other antenna u32 @20][answered u32 @24][the last scan's antenna @28];
+     its clear clears every page. Other pages: status 2. */
+  case 0x71: {
+    const uint8_t pg = in[2];
+    antsel_slot_t *a = pg < DML_SLOTS ? &ant_sl[pg] : pg >= 0x80 && pg < 0x80 + DML_SAT_MAX ? &ant_rep[pg - 0x80] :
+                       pg == 0xFE ? &ant_main : 0;
+    d[0] = pg;
+    if (a) { ant_page(d, a); if (in[3] == 1) antsel_clear_counts(a); return 1; }
+    if (pg != 0xFF) { *st = 2; return 1; }
+    d[1] = ant_p.mode; d[2] = ant_cur; d[3] = role_run;
+    put32(d + 4, ant_beacons[0]); put32(d + 8, ant_beacons[1]); put32(d + 12, ant_join_heard[0]); put32(d + 16, ant_join_heard[1]);
+    put32(d + 20, ant_repoll_alt); put32(d + 24, ant_repoll_alt_ok); d[28] = ant_scan_used;
+    if (in[3] == 1) {
+      for (int k = 0; k < DML_SLOTS; k++) antsel_clear_counts(&ant_sl[k]);
+      for (int k = 0; k < DML_SAT_MAX; k++) antsel_clear_counts(&ant_rep[k]);
+      antsel_clear_counts(&ant_main);
+      memset(ant_beacons, 0, sizeof ant_beacons); memset(ant_join_heard, 0, sizeof ant_join_heard);
+      ant_repoll_alt = ant_repoll_alt_ok = 0;
+    }
+    return 1;
+  }
+#endif
   /* repeater mode: [0 disable / 1 enable / 0xFF read] -> [enabled]. Disabled: never a repeater, on its own or
      set by hand (that role is cleared too). Kept in flash with the pairings. */
   case 0x31:
@@ -3515,10 +3715,22 @@ int link_cmd(const uint8_t *in, uint8_t *d, uint8_t *st)    /* 0x20..0x3F, 0x43,
   return 0;
 }
 
+#if BOARD_HAS_ANTSW
+/* cmd 0x22's second byte: the antenna the scan listens on. 0 (older hosts send nothing there): the one a forced
+   mode uses, else A; 1 A, 2 B; anything else as 0. */
+void link_scan_antenna(uint8_t a) { ant_scan = a; }
+#endif
 void link_rssi_scan(uint8_t first, uint8_t *out, int n)    /* -dBm per channel, 0xFF = no sample */
 {
   uint8_t was_on = link_on;
   link_on = 0; radio_off(); sv_started = 0;                 /* a repeater restarts its receiver after */
+#if BOARD_HAS_ANTSW
+  {
+    const int f = antsel_forced(&ant_p);
+    ant_scan_used = ant_scan == 1 ? ANTSEL_A : ant_scan == 2 ? ANTSEL_B : f >= 0 ? (uint8_t)f : ANTSEL_A;
+    ant_set(ant_scan_used);                                 /* the radio is off; every exchange after sets its own */
+  }
+#endif
   for (int i = 0; i < n; i++) {
     uint8_t ch = (uint8_t)(first + i);
     if (ch > 100) { out[i] = 0xFF; continue; }
