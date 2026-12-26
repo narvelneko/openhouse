@@ -5,6 +5,13 @@
 set(LH_NO_BUILD_PATHS "-ffile-prefix-map=${VCPKG_ROOT_DIR}/buildtrees=vcpkg")
 # The same as CMakeLists.txt: Eigen code in Ceres and ours has to match.
 set(LH_AVX2 "-mavx2 -mfma -DEIGEN_MAX_ALIGN_BYTES=16 -Wa,-muse-unaligned-vector-move")
+# Not hidapi: other SteamVR drivers (CustomHeadsetOpenVR for Pimax headsets) hook its exported
+# hid_* functions in driver_lighthouse.dll by copying their first instructions, and their
+# copier doesn't handle AVX (VEX) ones: vrserver then crashes on start. hidapi gains nothing
+# from AVX, so it keeps the plain SSE code those hooks know.
+if(PORT STREQUAL "hidapi")
+  set(LH_AVX2 "")
+endif()
 set(VCPKG_TARGET_ARCHITECTURE x64)
 set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE static)
